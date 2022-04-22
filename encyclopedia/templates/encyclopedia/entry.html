@@ -1,0 +1,16 @@
+{% extends "encyclopedia/layout.html" %}
+
+{% block title %}
+    Encyclopedia
+{% endblock %}
+
+{% block body %}
+
+{{ content|safe }}
+
+<footer class="parent">
+      <p class="child">There's something wrong with this entry? <br>
+            <a href="{% url 'edit' title %}">Edit It!</a></p>
+      </footer>
+
+{% endblock %}

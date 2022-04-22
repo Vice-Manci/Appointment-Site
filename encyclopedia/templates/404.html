@@ -1,0 +1,30 @@
+{% extends "encyclopedia/layout.html" %}
+
+{% block title %}
+Not Found
+{% endblock %}
+
+{% block body %}
+<h1>Not found</h1>
+<p>
+      I'm so sorry :( <br>
+      But this page does not exist anymore, or is in another place
+</p>
+<legend id="timer">
+
+</legend>
+{{ content }}
+<script>
+      var seconds = 5;
+      function displayseconds() {
+            seconds -= 1;
+            document.getElementById("timer").innerText = "We will redirect you to the main page in " + seconds + " seconds."
+      }
+      setInterval(displayseconds, 1000)
+
+      function redirectpage() {
+            window.location = "/";
+      }
+      setTimeout('redirectpage()', 4000)
+</script>
+{% endblock %}

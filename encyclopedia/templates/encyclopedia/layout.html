@@ -1,0 +1,74 @@
+{% load static %}
+
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+      <title>{% block title %}{% endblock %}</title>
+      <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css"
+            integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
+      <style>
+            .parent {
+                  position: absolute;
+                  bottom: 0;
+                  right: calc(0% + 1rem);
+                  background-color: #ebebeb;
+            }
+
+            .child {
+                  position: relative;
+            }
+
+            /* Firefox */
+            * {
+                  scrollbar-width: thin;
+                  scrollbar-color: rgb(164, 164, 164) #ebebeb;
+            }
+
+            /* Chrome, Edge, and Safari */
+            *::-webkit-scrollbar {
+                  width: 12px;
+            }
+
+            *::-webkit-scrollbar-track {
+                  background: #ebebeb;
+            }
+
+            *::-webkit-scrollbar-thumb {
+                  background-color: rgb(164, 164, 164);
+                  border-radius: 20px;
+                  border: 3px solid #ebebeb;
+            }
+      </style>
+      <link href="{% static 'encyclopedia/styles.css' %}" rel="stylesheet">
+</head>
+
+<body>
+      <div class="row">
+            <div class="sidebar col-lg-2 col-md-3">
+                  <h2>Wiki</h2>
+                  <form action="{% url 'search' %}">
+                        <input class="search" type="text" name="q" placeholder="Search Encyclopedia">
+                  </form>
+                  <div>
+                        <a href="/">Home</a>
+                  </div>
+                  <div>
+                        <a href="/new/">Create New Page</a>
+                  </div>
+                  <div>
+                        <a href="/random/">Random Page</a>
+                  </div>
+                  {% block nav %}
+                  {% endblock %}
+            </div>
+            <div class="main col-lg-10 col-md-9">
+                  {% block body %}
+                  {% endblock %}
+            </div>
+      </div>
+
+</body>
+<!--lol-->
+</html>

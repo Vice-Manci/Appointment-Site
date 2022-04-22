@@ -1,0 +1,76 @@
+html {
+    font-family: Arial;
+}
+#cuerpo {
+    padding-top: 67px;
+    text-align: center;
+}
+#acciones {
+    padding-top: 30px;
+    border-radius: 20px;
+}
+form {
+    padding-top: 22px;
+}
+#barra {
+    font-size: 16px;
+    outline: none;
+    height: 42px;
+    width: 525px;
+    border: 1px solid #ddd;
+    border-radius: 30px;
+    padding-left: 50px;
+}
+#barra:hover {
+    box-shadow: 0 0 5px  rgba(0,0,0, 0.2);
+}
+.boton {
+	background-color:#f8f9fa;
+	border-radius:4px;
+	border:1px solid #f2f2f2;
+    padding-top: 10px;
+	display:inline-block;
+	cursor:pointer;
+	color:#000000;
+	font-family:Arial;
+	font-size: 14px;
+	padding: 8px 18px;
+	text-decoration:none;
+    margin: 0px 3px;
+}
+.boton:hover {
+	background-color:#f7f7f7;
+    border: 10px #919191;
+    
+}
+.boton:active {
+	position:relative;
+	top:1px;
+}
+#otros {
+    text-align: right;
+    padding-top: 0px;
+    display: flex;
+    justify-content: flex-end;
+    margin-right: 20px;
+    margin-top: 20px;
+}
+.user {
+    padding-top: 10px ;
+    text-align: right;
+}
+#Images {
+    margin-left: 10px;
+}
+#apps {
+    margin-left: 20px;
+    margin-top: -3px;
+}
+.user {
+    width: 30px;
+    height: 20px;
+    background-color: cadetblue;
+    border-radius: 15px;
+    margin-left: 20px;
+    margin-top: -5px;
+}

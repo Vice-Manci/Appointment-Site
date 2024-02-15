@@ -1,0 +1,54 @@
+{% extends "auctions/layout.html" %}
+
+{% block title %}Auctions | {{ category.name }}{% endblock %}
+
+{% block body %}
+<section class="bg- py-5" style="background: rgb(131,58,180);
+background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+    <h2 class="text-center text-white">{{ category.name }} listings</h2>
+</section>
+<section class=" py-5">
+    <div class="container px-4 px-lg-5 mt-5">
+        <ul class="row gx-4 gx-lg-5 row-cols-2 row-cols-md-3 row-cols-xl-4 justify-content-center">
+            {% for listing in listings %}
+            <!-- Product -->
+            <div class="col mb-5 auctions">
+                <div class="card h-100"">
+                    <!-- Product image -->
+                    <img src=" {% url 'media' %}{{ listing.image }}" class="card-img-top" alt="10" width="150"
+                    height="250">
+                    <!-- Details -->
+                    <div class="card-body p-4" style="background: rgb(131,58,180);
+background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+                        <div class="text-center">
+                            <h5 name="title" title="{{ listing.title }}" class="fw-bolder" style="color: #fff;">
+                                {{listing.title }}</h5>
+                            <p style="color: #fff;">${{ listing.price }} <br>
+                                {{ listing.user }}
+                            </p>
+                        </div>
+                    </div>
+                    <!-- View Listing -->
+                    <div class="card-footer p-4 pt-0 border-top-0 bg-transparent" style="background: rgb(131,58,180);
+background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+                        <div class="text-center">
+                            <a href=" {% url 'index' %}{{ listing.id }}" class="btn btn-outline-light mt-auto">View
+                                Listing</a>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+            {% empty %}
+            <br>
+            <br>
+            <h4>There's no listings available now</h4>
+            {% endfor %}
+        </ul>
+    </div>
+</section>
+
+
+
+
+{% endblock %}

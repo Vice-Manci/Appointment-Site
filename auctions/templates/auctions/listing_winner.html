@@ -1,0 +1,66 @@
+{% extends 'auctions/layout.html' %}
+
+{% block title %}Auctions | {{ listing.title }} | You Win!{% endblock %}
+
+{% block body %}
+<section class="bg- py-5" style="background: rgb(131,58,180);
+background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+    {% if message %}
+    <h1 class="text-center text-white">{{ message }}</h1>
+    {% endif %}
+</section>
+
+
+<div class="ms-3 container">
+    <div class="row">
+        <div class="col">
+            <p class="text-center">{{ category }}</p>
+            <img src="{% url 'media' %}{{ listing.image }}" class="img-thumbnail text-center" alt="10" width="400"
+                height="400">
+        </div>
+
+        <div class="col-md-2 m-5">
+
+        </div>
+        <div class="col m-5">
+            <h2>{{ listing.title }}</h2>
+            <hr>
+            <p>Starting Price: <strong>${{ listing.price }}</strong></p>
+            <p>Seller: <strong>{{ listing.user }}</strong></p>
+            <p>End Time: <strong>{{ listing.end_time }}</strong></p>
+            {% if highest_bid %}
+            <p>Highest bid: <strong>${{ highest_bid.amount }} </strong> by <strong> {{ highest_bid.user }}</strong></p>
+            {% else %}
+            <p>No bids yet.</p>
+            {% endif %}
+            <hr>
+            <p>{{ listing.description }}</p>
+            <hr>
+        </div>
+        <hr>
+        {% if highest_bid.user == request.user %}
+        <h3>Get in touch with the seller!</h3>
+        <p>Seller's Email: <strong><a href="mailto:{{ listing.user.email }}">{{ listing.user.email }}</a></strong>
+        <form action="{% url 'winner' listing.pk %}" method="post">
+            {% csrf_token %}
+            {{ delete_auction }}
+            <input type="hidden" name="end_auction">
+            <button type="submit" class="btn btn-danger">End Auction</button>
+        </form>
+        </p>
+        {% elif listing.user == request.user and highest_bid == None %}
+        <form action="{% url 'winner' listing.pk %}" method="post">
+            {% csrf_token %}
+            {{ delete_auction }}
+            <input type="hidden" name="end_auction">
+            <button type="submit" class="btn btn-danger">End Auction</button>
+        </form>
+        {% else %}
+        <a class="btn btn-success" href="{% url 'index' %}" role="button">Go back to homepage</a>
+        {% endif %}
+        <hr>
+    </div>
+</div>
+
+
+{% endblock %}

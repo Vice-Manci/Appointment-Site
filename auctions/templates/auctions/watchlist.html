@@ -1,0 +1,72 @@
+{% extends 'auctions/layout.html' %}
+{% block title %}Auctions | {{ request.user }}'s Watchlist{% endblock %}
+
+{% block body %}
+<nav class="ms-4 ps-1 mt-3" aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'index' %}">Home</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Watchlist</li>
+    </ol>
+</nav>
+<hr>
+<div class="text-center py-4">
+    <h1>{{ request.user }}'s Watchlist</h1>
+</div>
+
+<section>
+    <div class="container px-4 px-lg-5 mt-5">
+        <ul class="row gx-4 gx-lg-5 row-cols-2 row-cols-md-3 row-cols-xl-4 justify-content-center">
+            {% for watchlist_item in watchlist %}
+
+            <!-- Product -->
+            <div class="col mb-5 auctions">
+                <div class="card h-100"">
+                    <!-- Product image -->
+                    <img src=" {% url 'media' %}{{ watchlist_item.image }}" class="card-img-top" alt="10" width="150"
+                    height="250">
+                    <!-- Details -->
+                    <div class="card-body p-4"
+                        style="background: rgb(131,58,180);
+                    background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+                        <div class="text-center">
+                            <h5 name="title" title="{{ watchlist_item.title }}" class="fw-bolder" style="color: #fff;">
+                                {{ watchlist_item.title }}</h5>
+                            <p style="color: #fff;">${{ watchlist_item.price }}</p>
+                        </div>
+                    </div>
+                    <!-- View Listing -->
+                    <div class="card-footer p-4 pt-0 border-top-0 bg-transparent"
+                        style="background: rgb(131,58,180);
+                    background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+                        <div class="text-center">
+                            <a href="{% url 'index' %}{{ watchlist_item.id }}"
+                                class="btn btn-outline-light mt-auto">View
+                                Listing</a>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            {% empty %}
+            <br>
+            <br>
+
+            <div class="alert alert-primary d-flex align-items-center position-absolute" role="alert">
+                <svg xmlns="http://www.w3.org/2000/svg" class="bi bi-exclamation-triangle-fill flex-shrink-0 me-2"
+                    viewBox="0 0 16 16" role="img" aria-label="Warning:">
+                    <path
+                        d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" />
+                </svg>
+                <div>
+                    You don't have any bookmarked auction.
+                </div>
+
+            </div>
+
+            {% endfor %}
+        </ul>
+    </div>
+</section>
+
+{% endblock %}

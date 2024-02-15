@@ -1,0 +1,116 @@
+{% extends 'auctions/layout.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}Auctions | {{ listing.title }}{% endblock %}
+{% block refresh %}
+<meta http-equiv="Refresh" content="10">{% endblock %}
+
+{% block body %}
+
+<nav class="ms-4 ps-1 mt-3">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item text-decoration-none"><a href="{% url 'index' %}">Home</a></li>
+        <li class="breadcrumb-item text-decoration-none"><a href="{% url 'category' slug=listing.category.slug %}">
+                {{ category }}</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">{{ listing.title }}</li>
+    </ol>
+
+    <div class="position-static top-5 start-0">
+        {% if is_watched %}
+
+        <a class="link-dark" href="{% url 'watchlist_remove' listing_id=listing.id %}">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor"
+                class="bi bi-bookmark-check-fill" viewBox="0 0 16 16">
+                <path fill-rule="evenodd"
+                    d="M2 15.5V2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v13.5a.5.5 0 0 1-.74.439L8 13.069l-5.26 2.87A.5.5 0 0 1 2 15.5zm8.854-9.646a.5.5 0 0 0-.708-.708L7.5 7.793 6.354 6.646a.5.5 0 1 0-.708.708l1.5 1.5a.5.5 0 0 0 .708 0l3-3z" />
+            </svg>
+        </a>
+
+        {% else %}
+
+        <a class="link-dark" href="{% url 'watchlist_add' listing_id=listing.id %}">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-bookmark"
+                viewBox="0 0 16 16">
+                <path
+                    d="M2 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v13.5a.5.5 0 0 1-.777.416L8 13.101l-5.223 2.815A.5.5 0 0 1 2 15.5V2zm2-1a1 1 0 0 0-1 1v12.566l4.723-2.482a.5.5 0 0 1 .554 0L13 14.566V2a1 1 0 0 0-1-1H4z" />
+            </svg>
+        </a>
+
+
+        {% endif %}
+    </div>
+
+</nav>
+
+<hr>
+
+<div class="ms-3 container">
+    <div class="row">
+        <div class="col">
+            <p class="text-center">{{ category }}</p>
+            <img src="{% url 'media' %}{{ listing.image }}" class="img-thumbnail text-center" alt="10" width="400"
+                height="400">
+        </div>
+
+        <div class="col-md-2 m-5">
+
+        </div>
+        <div class="col m-5">
+            <h2>{{ listing.title }}</h2>
+            <hr>
+            <p>Starting Price: <strong>${{ listing.price }}</strong></p>
+            <p>Seller: <strong>{{ listing.user }}</strong></p>
+            <p>End Time: <strong>{{ listing.end_time }}</strong></p>
+            <hr>
+            <p>{{ listing.description }}</p>
+            <hr>
+            <a href="{% url 'bids_view' listing_id %}">Watch the bids!</a>
+        </div>
+    </div>
+</div>
+<hr>
+<section class="ms-4 ps-1 mt-3">
+    <h2>Comments</h2>
+    &nbsp;
+
+    {% for comment in comments %}
+    <div class="container my-2 py-2 text-dark">
+        <div class="row d-flex justify-content-start">
+            <div class="col-md-11 col-lg-9 col-xl-7">
+                <div class="d-flex flex-start mb-4">
+                    <div class="card w-100">
+                        <div class="card-body p-4">
+                            <div class="">
+                                <h5>{{ comment.user }}</h5>
+                                <p class="small">{{ comment.when_published }}</p>
+                                <p>
+                                    {{ comment.comment }}
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% empty %}
+    There are no comments
+    {% endfor %}
+    {% if user.is_authenticated %}
+    <form action="{% url 'index' %}{{ listing.id }}" method="post">
+        {% csrf_token %}
+        {{ form|crispy }}
+        <div class="d-flex justify-content-end text-center">
+            <input type="reset" value="Reset" class="btn btn-secondary">
+            &nbsp;
+            <button type="submit" class="btn btn-primary">Submit</button>
+        </div>
+    </form>
+    {% else %}
+    <h3><a href="{% url 'login' %}">Log In</a> if you want to commment!</h3>
+
+    {% endif %}
+
+</section>
+{% endblock %}

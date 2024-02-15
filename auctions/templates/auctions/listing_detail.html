@@ -1,0 +1,80 @@
+{% extends "auctions/layout.html" %}
+{% load crispy_forms_tags %}
+
+{% block title %}Auctions | Bidding | {{ listing.title }}{% endblock %}
+{% block refresh %}
+<meta http-equiv="Refresh" content="10">{% endblock %}
+
+{% block body %}
+<nav class="ms-4 ps-1 mt-3">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item text-decoration-none"><a href="{% url 'index' %}">Home</a></li>
+        <li class="breadcrumb-item text-decoration-none">
+            <a href="{% url 'category' slug=listing.category.slug %}">{{ listing.category }}</a>
+
+        </li>
+        <li class="breadcrumb-item text-decoration-none"><a href="{% url 'index' %}{{ listing.id }}">
+                {{ listing.title }}</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">{{ listing.title }}'s Bids</li>
+    </ol>
+</nav>
+<hr>
+<div class="container">
+    <div class="row">
+        <div class="col-md-4">
+            <br>
+            <h1 class="text-center">{{ listing.title }}</h1>
+            <img src=" {% url 'media' %}{{ listing.image }}" class="img-thumbnail text-center" alt="10" width="400"
+                height="400">
+        </div>
+        <div class="col-md-2 m-5"></div>
+        <div class="col">
+            <br><br><br>
+            <p><strong>Seller: </strong>{{ listing.user }}</p>
+            <p><strong>Description: </strong>{{ listing.description }}</p>
+            <p><strong>Starting Price: </strong>${{ listing.price }}</p>
+            <p><strong>End Time: </strong>{{ listing.end_time }}</p>
+            <hr>
+            <p><strong>Latest Bids:</strong></p>
+            <ul class="list-group">
+                {% for bid in bids %}
+                <li class="list-group-item"><strong>${{ bid.amount }}</strong> by <strong>{{ bid.user }}</strong></li>
+                {% empty %}
+                <li class="list-group-item">No bids yet</li>
+                {% endfor %}
+            </ul>
+
+            <hr>
+
+            {% if request.user != listing.user %}
+
+            <form action="{% url 'bids_view' listing.pk %}" method="post" class="text-center">
+                {% csrf_token %}
+                {{ bid_form|crispy }}
+                <input type="hidden" name="place_bid">
+                <div class="d-flex justify-content-center text-center mb-2 mt-1">
+                    <input type="reset" value="Reset" class="btn btn-secondary">
+                     
+                    <button type="submit" class="btn btn-primary">Submit</button>
+                </div>
+            </form>
+
+            {% else %}
+
+            <p class="alert alert-warning text-center">You cannot bid on your own
+                listing!</p>
+
+            <form action="{% url 'bids_view' listing.pk %}" method="post">
+                {% csrf_token %}
+                {{ end_auction_form }}
+                <input type="hidden" name="end_auction">
+                <button type="submit" class="btn btn-danger">End Auction</button>
+            </form>
+
+            {% endif %}
+
+        </div>
+    </div>
+</div>
+{% endblock %}

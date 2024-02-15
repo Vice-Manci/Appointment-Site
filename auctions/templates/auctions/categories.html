@@ -1,0 +1,32 @@
+{% extends 'auctions/layout.html' %}
+{% load crispy_forms_tags %}
+
+{% block title %}Auctions | Categories{% endblock %}
+
+{% block body %}
+<section class="bg- py-5" style="background: rgb(131,58,180);
+background: linear-gradient(90deg, rgba(131,58,180,1) 0%, rgba(253,29,29,1) 50%, rgba(252,176,69,1) 100%);">
+    <h2 class="text-center text-white">List of Categories</h2>
+</section>
+
+<div class="py-5">
+    <section class="container text-center">
+        <ul class="row gx-4 gx-lg-5 row-cols-2 row-cols-md-3 row-cols-xl-3 justify-content-center">
+            {% for category in category_list %}
+
+            <div class="col mb-5">
+                <li class="list-group-item">
+                    <a href="{% url 'category' slug=category.slug %}"
+                        class="link-offset-2 link-underline link-underline-opacity-0">{{ category }}</a>
+                </li>
+            </div>
+
+            {% empty %}
+            <li>No categories found.</li>
+            {% endfor %}
+        </ul>
+    </section>
+</div>
+
+
+{% endblock %}

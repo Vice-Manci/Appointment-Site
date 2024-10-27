@@ -1,0 +1,46 @@
+{% extends 'encyclopedia/layout.html' %}
+
+{% block title %}
+Edit {{ title }} Entry
+{% endblock %}
+
+{% block body %}
+<div class="container mt-5 pt-lg-5 mb-md-auto">
+    <div class="card justify-content-center">
+        <div class="card-body">
+            <div class="p-4 p-md-5">
+                <div class="d-flex">
+                    <div class="w-100">
+                        <h3 class="mb-4 card-title">Edit entry</h3>
+                    </div>
+                </div>
+                <hr>
+                {% if messages %}
+
+                {% for message in messages %}
+                <div {% if message.tags %} class="alert alert-{{ message.tags }}" {% endif %} role="alert">
+                    {{message}}
+                </div>
+                <hr>
+                {% endfor %}
+
+                {% endif %}
+                <form action="{% url 'edit' title %}" method="POST">
+                    {% csrf_token %}
+                    <div class="form-group">
+                        <div class="form-group my-3">
+                            <input autofocus class="form-control" type="text" name="title" placeholder="Title"
+                                value="{{ title }}">
+                        </div>
+                        <div class="form-group my-3">
+                            <textarea class="form-control" type="text" name="content"
+                                placeholder="Content (use Markdown)">{{ content }}</textarea>
+                        </div>
+                        <button class="btn btn-success" type="submit">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "encyclopedia/layout.html" %}
+
+{% block title %}
+Encyclopedia
+{% endblock %}
+
+{% block body %}
+<h1 class="text-center">All Pages</h1>
+<div class="d-flex justify-content-center my-4">
+    <div class="list-group container">
+        {% for entry in entries %}
+        <a href="wiki/{{ entry }}" class="list-group-item list-group-item-action">{{ entry }}</a>
+        {% endfor %}
+    </div>
+</div>
+
+
+
+
+{% endblock %}

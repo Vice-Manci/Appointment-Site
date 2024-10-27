@@ -1,0 +1,23 @@
+{% extends "encyclopedia/layout.html" %}
+
+{% block title %}
+Encyclopedia
+{% endblock %}
+
+{% block body %}
+<div class="d-flex justify-content-evenly my-5">
+      <footer class="container">
+            <div class="card">
+                  <div class="card-body">
+                        {{ content|safe }}
+                  </div>
+                  <div class="card-footer text-body-secondary">
+                        Is there something wrong with this entry?
+                        <a href="{% url 'edit' title %}">Edit It!</a>
+                  </div>
+            </div>
+      </footer>
+</div>
+
+
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends "network/layout.html" %}
+
+{% block new_post %}
+<div class="px-5 mx-5">
+    <div class="card border-top-0 rounded-0">
+        <div class="m-3">
+            {% if messages %}
+            <ul class="p-0">
+                {% for message in messages %}
+                <div class="alert alert-danger" role="alert">
+                    {{ message }}
+                </div>
+                {% endfor %}
+            </ul>
+            <hr>
+            {% endif %}
+
+            <form action="{% url 'new_post' %}" method="post">
+                {% csrf_token %}
+
+                <div class="form-floating mb-3">
+                    <input class="form-control border-0 border-bottom rounded-0" placeholder="New Post!"
+                        id="floatingTextarea2" name="body" onclick="">
+                    <label for="floatingTextarea2">New Post!</label>
+                </div>
+                <input class="btn btn-primary text-end" type="submit" value="Post!">
+
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% comment %}
+
+{% block body %}
+<div class="px-5 mx-5 ">
+    <div class="card border-top-0 rounded-0">
+        <h5 class="card-header">Featured</h5>
+        {% for post in posts %}
+        <div class="card-body">
+            <h5 class="card-title"><a href="{% url 'user' post.author_id %}">{{ post.author }}</a></h5>
+            <p class="card-text">{{ post.body }}</p>
+            <i class="bi bi-heart" id="heart"></i>
+        </div>
+        <div class="card-footer text-body-secondary border-bottom">
+            Posted at {{ post.time_posted|date:"F j, Y, P" }}
+        </div>
+        {% empty %}
+        <h1>There are no posts yet!</h1>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}
+
+{% endcomment %}
+
+{% block following %}
+{% endblock %}
+{% block featured %}
+{% endblock %}
+{% block pagination %}
+
+{% endblock %}

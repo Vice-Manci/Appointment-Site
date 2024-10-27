@@ -1,0 +1,68 @@
+{% extends "network/layout.html" %}
+
+{% block user %}
+<div class="container py-3">
+    <div class="card text-center">
+        <div class="card-header py-3">
+            <h1 id="username">{{ user_page.username }}</h1>
+        </div>
+        <div class="card-body row">
+            <div class="col pt-2">
+                <div>
+                    <strong>{{ followers.count }}</strong>
+                    <p>
+                        {% if followers.count == 1 %}
+                        Follower
+                        {% else %}
+                        Followers
+                        {% endif %}
+                    </p>
+                </div>
+            </div>
+            <div class="col pt-2">
+                <div>
+                    <strong>{{ follows.count }}</strong>
+                    <p>
+                        {% if follows.count == 1 %}
+                        Follow
+                        {% else %}
+                        Follows
+                        {% endif %}
+                    </p>
+                </div>
+            </div>
+        </div>
+        {% if user.is_authenticated and request.user != user_page %}
+        <div class="card-footer">
+            {% if messages %}
+            <ul class="p-0">
+                {% for message in messages %}
+                <div class="alert alert-success" role="alert">
+                    {{ message }}
+                </div>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% if follow %}
+            <form action="{% url 'user' user_page.id %}" method="post">
+                {% csrf_token %}
+                <input class="form-control" type="hidden" name="action" value="unfollow">
+                <button type="submit" class="form-control btn btn-outline-primary rounded submit px-3">Unfollow</button>
+            </form>
+            {% else %}
+            <form action="{% url 'user' user_page.id %}" method="post">
+                {% csrf_token %}
+                <input class="form-control" type="hidden" name="action" value="follow">
+                <button type="submit" class="form-control btn btn-primary rounded submit px-3">Follow</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    <hr class="pb-0 mb-0">
+    <div id="userpost">
+
+    </div>
+</div>
+<script id="userID" type="application/json">{{ user_page.id }}</script>
+{% endblock %}

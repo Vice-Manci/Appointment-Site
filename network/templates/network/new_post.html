@@ -1,0 +1,27 @@
+{% extends "network/layout.html" %}
+{% block body %}
+<div class="p-3">
+    <div class="card">
+        <div class="m-3">
+            <h2>New Post</h2>
+
+            {% if message %}
+            <div>{{ message }}</div>
+            {% endif %}
+
+            <hr>
+
+            <form action="{% url 'new_post' %}" method="post">
+                {% csrf_token %}
+
+                <div class="form-floating mb-3">
+                    <textarea class="form-control" placeholder="Here goes the text" id="floatingTextarea2" name="body"
+                        style="height: 100px"></textarea>
+                    <label for="floatingTextarea2">Here goes the text</label>
+                </div>
+                <input class="btn btn-primary" type="submit" value="Post!">
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

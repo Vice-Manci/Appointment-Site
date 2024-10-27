@@ -1,0 +1,20 @@
+import random
+from django.contrib.auth.models import User
+from network.models import Post, User
+
+# Example users, make sure these exist in your database or create them dynamically
+user_ids = list(User.objects.values_list('id', flat=True))
+
+if not user_ids:
+    print("No users found. Please create some users first.")
+else:
+    for i in range(30):
+        user_id = random.choice(user_ids)
+        user = User.objects.get(id=user_id)
+        post = Post(
+            body=f"Post content {i + 1}",
+            author=user
+        )
+        post.save()
+
+    print("30 posts created successfully!")

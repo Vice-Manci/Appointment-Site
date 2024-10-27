@@ -1,0 +1,9 @@
+.border-bottom {
+  border: 3rem !important;
+  border-color: rgba(0, 0, 0, 0.175) !important;
+}
+
+.bi {
+  color: red !important;
+  background-color: red;
+}

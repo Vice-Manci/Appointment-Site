@@ -1,0 +1,45 @@
+{% extends "network/layout.html" %}
+
+{% block body %}
+<div class="container mt-5 pt-lg-2 mb-md-auto">
+    <div class="card justify-content-center">
+        <div class="card-body">
+            <div class="p-4 p-md-5">
+                <div class="d-flex">
+                    <div class="w-100">
+                        <h3 class="mb-4 card-title">Register</h3>
+                    </div>
+                </div>
+                {% if message %}
+                <div class="alert alert-warning" role="alert">
+                    {{ message }}
+                </div>
+                {% endif %}
+                <form action="{% url 'register' %}" method="post">
+                    {% csrf_token %}
+                    <div class="form-group my-3">
+                        <input autofocus class="form-control" type="text" name="username" placeholder="Username">
+                    </div>
+                    <div class="form-group my-3">
+                        <input class="form-control" type="email" name="email" placeholder="Email Address">
+                    </div>
+                    <div class="form-group my-3">
+                        <input class="form-control" type="password" name="password" placeholder="Password">
+                    </div>
+                    <div class="form-group my-3">
+                        <input class="form-control" type="password" name="confirmation" placeholder="Confirm Password">
+                    </div>
+                    <div class="form-group">
+                        <button type="submit" class="form-control btn btn-primary rounded submit px-3">Register</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <div class="card-footer">
+            <p class="mb-0">Already have an account? <a data-toggle="tab" href="{% url 'login' %}">Log In
+                    here.</a></p>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

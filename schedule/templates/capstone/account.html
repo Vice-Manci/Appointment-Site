@@ -1,0 +1,93 @@
+{% extends "capstone/layout.html" %}
+{% load static %}
+
+{% block body %}
+    {% if professional %}
+        <div class="container-sm item mt-4">
+            <p class="h3 text-center text-sm-start">{{ request.user.first_name }}'s appointments.</p>
+            <div class="buttons d-flex justify-content-between mt-3">
+                <a href="#" id="previous" class="text-decoration-none">< Previous Week</a>
+                <a href="#" id="next" class="text-decoration-none">Next Week ></a>
+            </div>
+            <hr>
+            <div id="calendar"></div>
+        </div>
+
+        <div id="spinner" class="d-flex justify-content-center">
+            <div class="spinner-border" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+        <script src="{% static 'js/scheduleRenderer.js' %}"></script>
+        {% if messages %}
+            <script>
+                // Quick reload because of bug caused by the message framework
+                setTimeout(() => {
+                    window.location.reload();
+                }, 5000);
+            </script>
+        {% endif %}
+    {% else %}
+        <div class="container-md px-0 px-sm-4 mt-3 mt-md-4">
+            <div class="container-fluid mt-2">
+                <p class="h3"><strong>{{ request.user.first_name }}'s</strong> appointments.</p>
+                <ul class="nav nav-underline">
+                    <li class="nav-item" role="tab">
+                        <button class="nav-link active" aria-current="page">Current</button>
+                    </li>
+                    <li class="nav-item" role="tab">
+                        <button class="nav-link">Past</button>
+                    </li>
+                </ul>
+            </div>
+            <ul id="current" class="list-group list-group-flush">
+                {% for appointment in current_appointments %}
+                    <li class="list-group-item">
+                    <div class="d-flex align-items-center justify-content-between">
+                        <div>
+                            <p class="fw-semibold m-0">{{ appointment.date }}</p>
+                            <p class="fw-light fs-6 m-0">${{ appointment.price }}</p>
+                        </div>
+
+                        {% if appointment.paid %}
+                            <span class="badge bg-success">Paid</span>
+                        {% else %}
+                            <form action="{% url 'create_checkout_session' appointment.id %}" method="post" class="float-end">
+                                {% csrf_token %}
+                                <input type="hidden" name="appointment_id" value="{{ appointment.id }}">
+                                <button type="submit" class="btn btn-success btn-sm" id="checkout-button">Pay</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                        <small class="text-body-secondary">Appointment with:
+                            {{ appointment.professional }}.
+                            For more details, click <a href="{% url 'appointments_details' appointment.id %}">here.</a>
+                        </small>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item fw-semibold m-0">No appointments yet.</li>
+                {% endfor %}
+            </ul>
+            <ul id="past" class="list-group list-group-flush" style="display: none">
+                {% for appointment in past_appointments %}
+                    <li class="list-group-item">
+                        <div class="d-flex align-items-center justify-content-between">
+                            <div>
+                                <p class="fw-semibold m-0">{{ appointment.date }}</p>
+                                <p class="fw-light fs-6 m-0">${{ appointment.price }}</p>
+                            </div>
+                        </div>
+                        <small class="text-body-secondary">Appointment with:
+                            {{ appointment.professional }}.
+                            For more details, click <a href="{% url 'appointments_details' appointment.id %}">here.</a>
+                        </small>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item fw-semibold m-0">No appointments yet.</li>
+                {% endfor %}
+            </ul>
+        </div>
+        <script src="https://js.stripe.com/v3/"></script>
+        <script src="{% static "js/appointmentTabManager.js" %}"></script>
+    {% endif %}
+{% endblock %}

@@ -1,0 +1,147 @@
+{% extends "capstone/layout.html" %}
+{% load static %}
+
+
+{% block body %}
+    <div id="spinner" class="justify-content-center" style="display: none;">
+        <div class="spinner-border" role="status">
+            <span class="visually-hidden">Loading...</span>
+        </div>
+    </div>
+
+    <div class="modal fade" id="staticBackdrop" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-labelledby="staticBackdropLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Cancel appointment</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p>Are you sure you want to delete this appointment?</p>
+                    <p class="text-secondary">(This action cannot be undone)</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-success" data-bs-dismiss="modal">Keep appointment</button>
+                    <button type="button" class="btn btn-outline-danger" id="delete">Delete</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <form id="container" class="container-md px-sm-5 px-md-4 px-lg-5 mt-3 mt-md-4">
+        <div class="container-fluid">
+            <h3>Appointment Details</h3>
+            <span class="text-secondary">You can't change the details of the appointment, you can only cancel it.</span>
+            <hr class="mb-0">
+        </div>
+        <div class="container-fluid mb-2" id="container">
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label">Client:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="disabled-outlined"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="disabled-outlined">Full name</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label">Professional:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="pro"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="pro">Full name</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label">Appointment:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="date"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="date">Date</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">Start hour:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="start"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="start">Start hour</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">End hour:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="end"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="end">End hour</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">Timezone:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="timezone"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="timezone">Timezone</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">Profession:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="profession"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="profession">Profession</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">Price:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="price"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <hr class="my-0">
+                    <label for="price">Price</label>
+                </div>
+            </div>
+            <div class="row row-cols-1 row-cols-sm-2 g-2 align-items-center mt-2">
+                <div class="col pt-3 mt-0 text-center text-sm-start">
+                    <label for="disabled-outlined" class="col-form-label visually-hidden">Paid:</label>
+                </div>
+                <div class="col form-floating form-floating-outlined mt-0">
+                    <input type="text" class="form-control-plaintext client pb-0" id="paid"
+                           placeholder="disabled-outlined" value="" autocomplete="off" readonly>
+                    <label for="paid">Paid: </label>
+                </div>
+            </div>
+        </div>
+        <hr>
+        <div class="container-fluid row w-auto justify-content-center my-3">
+            <div class="col-9 col-md-7 col-sm-auto text-center">
+                <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#staticBackdrop">Cancel</button>
+            </div>
+        </div>
+    </form>
+
+    <script src="{% static 'js/appointmentDetails.js' %}"></script>
+{% endblock %}

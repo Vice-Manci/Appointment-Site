@@ -1,0 +1,76 @@
+{% extends 'capstone/layout.html' %}
+{% load static %}
+
+{% block body %}
+    <div class="container px-4 pt-3">
+        <form id="form" class="row row-cols-lg-auto g-3 align-items-center">
+            {% csrf_token %}
+            <input type="hidden" name="url" value="{% url 'api_render_schedule' %}">
+            <div class="col-12 d-flex align-items-center ps-2">
+                <label class="col-form-label me-2 ms-lg-0" for="date">Date:</label>
+                <input type="date" name="date" id="date" min="{{ today }}" class="form-control" required>
+            </div>
+            <div class="col-12">
+                <div class="form-floating">
+                    <select class="form-select" name="professions" id="professions">
+                        <option value="" disabled selected>Select a profession</option>
+                        {% for profession in professions %}
+                            <option value="{{ profession.name|capfirst }}" {% if profession.name|capfirst in form_data.professions %}selected{% endif %}>
+                                {{ profession.name|capfirst }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <label for="professions">Profession</label>
+                </div>
+            </div>
+            <div class="col-12 text-center text-md-start">
+                <button class="btn btn-primary" type="submit">Submit</button>
+            </div>
+        </form>
+        <hr>
+    </div>
+
+
+    <div class="container" id="available">
+        <h3 class="ms-2 ps-1">Available timestamps</h3>
+        <div id="schedule" class="container-fluid">
+            <p id="date1"></p>
+            <div class="container text-center">
+                <div id="calendar" class="row row-cols-1 row-cols-sm-2 row-cols-md-4">
+                    <!-- Insert here all available timestamps -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="exampleModal" tabindex="-1" aria-labelledby="exampleModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h1 class="modal-title fs-5" id="exampleModalLabel">Schedule appointment</h1>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="createAppointment">
+                    <div class="modal-body" id="bodyModal">
+                        <p>Date: <strong id="dateModal" class="form"></strong></p>
+                        <p>Start time: <strong id="start" class="form"></strong></p>
+                        <p>End time: <strong id="end" class="form"></strong></p>
+                        <hr>
+                        <p>Profession: <strong id="profession" class="form"></strong></p>
+                        <div class="input-group mb-1">
+                            <label for="professional" class="input-group-text">Professional:</label>
+                            <select id="professional" class="form-select" name="professional"></select>
+                        </div>
+
+                        <input type="hidden" name="profession" id="hidden">
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        <button type="submit" class="btn btn-primary">Create appointment</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script src="{% static 'js/appointmentScheduler.js' %}"></script>
+{% endblock %}

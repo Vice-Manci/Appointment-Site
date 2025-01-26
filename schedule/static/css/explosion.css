@@ -1,0 +1,27 @@
+/* Explosion container */
+.explosion {
+    position: relative;
+    width: 600px;
+    height: 600px;
+    pointer-events: none;
+    /* Particle styling */
+    .particle {
+        position: absolute;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        animation: pop 1s reverse forwards;
+    }
+}
+
+/* Animation for particles to fly away from the center */
+@keyframes pop {
+    from {
+        opacity: 0;
+    }
+    to {
+        top: 50%;
+        left: 50%;
+        opacity: 1;
+    }
+}

@@ -1,0 +1,21 @@
+{% extends "capstone/layout.html" %}
+{% load static %}
+
+{% block body %}
+    <div class="container-md px-0 px-sm-4 mt-3 mt-md-4">
+        <div class="container-fluid">
+            <h3 class="text-center text-md-start">Payment Successful</h3>
+            <p class="text-center text-md-start text-secondary">You have successfully paid your appointment!</p>
+            <hr>
+            <p class="text-center text-sm-start">
+                An email has been sent to your registered email address with the details of your appointment and the
+                payment receipt.
+                <br>
+                Thank you for choosing us, we wish you a wonderful day!
+            </p>
+            <div class="text-center text-sm-start">
+                <a href="{% url 'index' %}" class="btn btn-primary">Go back</a>
+            </div>
+        </div>
+    </div>
+{% endblock %}

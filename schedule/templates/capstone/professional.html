@@ -1,0 +1,45 @@
+{% extends 'capstone/layout.html' %}
+{% load static %}
+
+{% block body %}
+    {% if professional %}
+        <div class="container-sm item mt-4">
+            <div class="text-center">
+                <img src="{% static 'img/user.png' %}" alt="Professional" width="150" height="150"
+                     class="rounded-circle img-fluid">
+                <h2 class="mt-3">{{ professional.first_name }} {{ professional.last_name }}</h2>
+                <p class="text-body-secondary">
+                    {% for profession in professions %}
+                        {% if forloop.last %}
+                            {{ profession.name }}.
+                        {% else %}
+                            {{ profession.name }},
+                        {% endif %}
+                    {% endfor %}
+                </p>
+            </div>
+            <div class="nav nav-underline ms-4">
+                <div class="nav-item">
+                    <p class="nav-link active mb-0" aria-current="page">About</p>
+                </div>
+            </div>
+        </div>
+        <hr class="mt-0">
+        <div class="container-sm item">
+            <p class="h5">Services</p>
+            <div class="d-flex align-items-center justify-content-between">
+                <div>
+                    <p class="fw-semibold m-0">59-minute session</p>
+                    <p class="fw-light fs-6 m-0">${{ professional.price_per_hour }}</p>
+                </div>
+                {% if user.is_authenticated %}
+                    <a href="{% url 'schedule' %}" type="button" class="btn btn-primary btn-sm">Book</a>
+                {% endif %}
+            </div>
+            {% if not user.is_authenticated %}
+                <small class="text-body-secondary">Please <a href="{% url 'login' %}">log in</a> to book an appointment.</small>
+            {% endif %}
+        </div>
+
+    {% endif %}
+{% endblock %}

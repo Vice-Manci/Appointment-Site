@@ -1,0 +1,377 @@
+import calendar
+
+from django.core.exceptions import ValidationError, ObjectDoesNotExist
+from django.utils import timezone
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytz
+
+from .models import Appointment, Professional, Profession, ProfessionalWorkingDay, Client
+
+"""
+    Appointments and Schedule API
+    - Vicente Mancilla 2024/25
+"""
+
+
+def get_day_timestamps(user_id: Professional.pk, date: datetime.date, user_timezone=None, *args):
+    """
+    This method takes four arguments: User ID, the day you want to query using the Django ORM,
+    the user's timezone for convertion and one last optional argument: schedule.
+
+    What it does:
+        [1] It gets all appointments of the day given.
+
+        [2] In a for loop tries to get the appointments in given hour.
+            - If the query returns an appointment, then it appends it into the list.
+            - If the query returns DoesNotExist, the system populates that timestamp with an empty frame of time.
+
+        [3] Returns a JSON-ish type file for the front-end to read.
+
+    :param int user_id: User ID
+    :param datetime.date date: Date to query
+    :param user_timezone: Timezone for convertion
+    :type user_timezone: pytz.timezone
+    :return: JSON-ish type file
+    """
+
+
+    if not user_timezone:
+        raise UnboundLocalError('You must specify a timezone')
+
+    try:
+        professional = Professional.objects.get(pk=user_id)
+    except Professional.DoesNotExist:
+        raise ValueError("This professional does not exist.")
+
+    start_working_hours = datetime.combine(date, professional.start_working_hours, tzinfo=ZoneInfo(professional.timezone))
+    end_working_hours = datetime.combine(date, professional.end_working_hours, tzinfo=ZoneInfo(professional.timezone))
+
+    start_working_hours = start_working_hours.astimezone(pytz.UTC).astimezone(user_timezone)
+    end_working_hours = end_working_hours.astimezone(pytz.UTC).astimezone(user_timezone)
+    delta = end_working_hours - start_working_hours
+
+    try:
+        appointments = Appointment.objects.filter(professional=professional, start_time__range=(start_working_hours, end_working_hours), end_time__range=(start_working_hours, end_working_hours))
+    except Appointment.DoesNotExist:
+        pass
+
+    data = {
+        "day": date.strftime("%A, %B %d, %Y"),
+        "timezone": f"{user_timezone}",
+      # "professional" professional if schedule in args
+      # "timestamps": timestamps,
+    }
+
+    if 'schedule' in args:
+        data['professional'] = f"{professional.first_name} {professional.last_name}"
+    if "test" in args:
+        data['professional'] = f"""{professional.first_name} {professional.last_name}, 
+        {professional.start_working_hours.strftime('%I:%M%p')} - {professional.end_working_hours.strftime('%I:%M%p')}"""
+
+    timestamps = []
+
+    try:
+        if professional.working_days.get(day=date.strftime('%A')):
+            for hour in range(int(delta.total_seconds() / 3600)):
+                try:
+                    coinciding_appointment = appointments.get(
+                        start_time__time=start_working_hours + timedelta(hours=hour))
+                    block_details = {
+                        "type": "appointment",
+                        "id": coinciding_appointment.id,
+                        "start_time": coinciding_appointment.start_time.astimezone(user_timezone).strftime('%I:%M%p'),
+                        "end_time": coinciding_appointment.end_time.astimezone(user_timezone).strftime('%I:%M%p'),
+                        "duration": f"{int(coinciding_appointment.duration())} minutes",
+                        "profession": coinciding_appointment.profession.name,
+                        "professional": f"{coinciding_appointment.professional.first_name} "
+                                        f"{coinciding_appointment.professional.last_name}",
+                        "client": f"{coinciding_appointment.client.first_name} {coinciding_appointment.client.last_name}",
+                    }
+                except Appointment.DoesNotExist:
+                    block_details = {
+                        "type": "empty",
+                        "start_time": (start_working_hours + timedelta(hours=hour)).strftime('%I:%M%p'),
+                        "end_time": (start_working_hours + timedelta(minutes=(hour * 60) + 59)).strftime('%I:%M%p'),
+                        "duration": "59 minutes",
+                        "timezone": f"{user_timezone}",
+                    }
+
+                    if 'schedule' in args:
+                        block_details["professionals"] = [[f"{professional.first_name} {professional.last_name} - {professional.price_per_hour} USD/hr",
+                                                           professional.username]]
+
+                    else:
+                        block_details["professional"] = f"{professional.first_name} {professional.last_name}"
+
+                if not ('schedule' in args and block_details['type'] == "appointment"):
+                    timestamps.append(block_details)
+                hour += 1
+
+            data["timestamps"] = timestamps
+
+    except ProfessionalWorkingDay.DoesNotExist:
+        data["message"] = "This professional does not work in that day."
+
+    return data
+
+
+def get_week(day=None):
+    """
+    Using timezone.now() or any given day, this function returns a list of the days of the week.
+
+    :param day: datetime.date
+    :return: A list of datetime.date objects from Monday to Sunday.
+    """
+
+
+    if not day:
+        day = timezone.now().date()
+
+    offset_days = (calendar.MONDAY + day.weekday())
+    monday = day - timedelta(days=offset_days)
+
+    result = []
+
+    for day in range(7):
+        result.append(monday+timedelta(days=day))
+
+    return result
+
+
+def get_week_timestamps(user_id, day, user_timezone):
+    """
+    Using the previously written functions, get_day_timestamps() and get_week(),
+    this function returns a dictionary containing the previous and next week dates for querying,
+    and the daily timestamps for each day in the week on a way that can be JSON-ified.
+
+    :param user_id: The identifier of the professional for which the schedule should be generated.
+    :param day: A specific date input that determines the target week for generating the schedule.
+    :param user_timezone: The user's timezone as a pytz.timezone object, used for converting timestamps to the professional's timezone.
+
+    :return: A list of daily timestamps for each day in the week, adjusted based on the user's timezone,
+    a day that is a week behind, and a week that is a week ahead for the previous and next week buttons, respectively.
+    """
+    week = get_week(day)
+
+    data = {
+        "previous_week": (day - timedelta(days=7)).strftime('%Y-%m-%d'),
+        "next_week": (day + timedelta(days=7)).strftime('%Y-%m-%d'),
+      # "schedule": schedule_list
+    }
+
+    schedule_list = []
+    for days in week:
+        day_schedule = get_day_timestamps(user_id, days, user_timezone)
+        schedule_list.append(day_schedule)
+
+    data["schedule"] = schedule_list
+    return data
+
+
+def get_appointment_details(appointment_id, user_timezone=None):
+    """
+    Using the appointment ID, this function returns a dictionary containing the appointment details.
+
+    :param appointment_id: The ID of the appointment to be queried.
+    :param user_timezone: The user's timezone as a pytz.timezone object,
+    used for converting timestamps to the professional's timezone.
+
+    :return: A dict containing the appointments details for the front-end to read.
+    """
+    try:
+        appointment = Appointment.objects.get(pk=appointment_id)
+    except Appointment.DoesNotExist:
+        raise ValueError("This appointment does not exist.")
+
+    if not user_timezone:
+        raise UnboundLocalError('You must specify a timezone.')
+
+    data = {
+        "timezone": f"{user_timezone}",
+        "client": f"{appointment.client.first_name} {appointment.client.last_name}",
+        "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
+        "date": f"{appointment.start_time.astimezone(user_timezone).strftime('%a, %B %d')}",
+        "start_time": appointment.start_time.astimezone(user_timezone).strftime('%I:%M%p'),
+        "end_time": appointment.end_time.astimezone(user_timezone).strftime('%I:%M%p'),
+        "profession": appointment.profession.name,
+        "price": appointment.professional.price_per_hour,
+        "paid": appointment.paid,
+    }
+
+    return data
+
+
+def merge_timestamps(timestamps1, timestamps2):
+    """
+    Merge two lists of timestamp dictionaries, combining their data and maintaining formatting.
+
+    This function takes two lists of timestamp dictionaries and merges them into a unified list. It ensures
+    that overlapping entries of the same type and start_time are consolidated. For entries marked as non-
+    appointment types, associated professionals are combined, de-duplicated, and preserved in list-of-lists
+    format. New entries are dynamically added. The merged list is then sorted by the start time (because all
+    appointments have the same duration), and converted back to a list of dictionaries for the front-end to render.
+
+    :param list timestamps1: A list of dictionaries, where each dictionary represents a timestamp entry.
+    :param list timestamps2: Another list of dictionaries like `timestamps1` to merge with the first list.
+
+    :returns: A list of merged and sorted timestamp dictionaries based on the start time of the timestamps.
+
+    """
+    def parse_time(time_str):
+        # Parse time for sorting
+        return datetime.strptime(time_str, '%I:%M%p')
+
+    merged = {
+        (item['type'], item['start_time']): item for item in timestamps1
+    }
+
+    for item2 in timestamps2:
+        key = (item2['type'], item2['start_time'])
+        if key in merged and item2['type'] != 'appointment':
+            # Merge professionals, ensuring the correct format and deduplication
+            merged_professionals = merged[key].get('professionals', [])
+            item2_professionals = item2.get('professionals', [])
+
+            # Flatten and deduplicate professionals, keeping the structure as lists of pairs
+            combined_professionals = list({tuple(prof) for prof in merged_professionals + item2_professionals})
+            merged[key]['professionals'] = [list(prof) for prof in
+                                            combined_professionals]  # Convert back to list of lists
+        else:
+            # Add new item directly, ensuring professionals remain in list-of-lists format
+            item2['professionals'] = [list(prof) for prof in item2.get('professionals', [])]  # Default to empty list
+            merged[key] = item2
+
+    # Convert the dictionary back to a list and sort by start_time
+    merged_list = list(merged.values())
+    merged_list.sort(key=lambda x: parse_time(x['start_time']))
+
+    return merged_list
+
+
+def get_available_appointments(profession, day, user_timezone):
+    """
+    Retrieves available appointment timestamps for a specific profession on a given day
+    and timezone. The function identifies professionals available within the provided
+    profession, calls get_day_timestamps() for each professional with a special argument
+    in order to get their available timestamps, and returns a dictionary containing
+    all the data needed for the front-end to render the schedule and to create an appointment.
+
+    :param profession: Name of the profession to search professionals for.
+    :param day: The specific date to retrieve appointments for.
+    :param user_timezone: The timezone of the user requesting the appointment details. Defaults to None.
+
+    :return: A dictionary containing information about the day, user timezone,
+        profession, previous week's date, next week's date, and available
+        timestamps. If no professionals are available, the function will also return a message indicating no availability.
+
+    :raises ValidationError: If no professionals are available for the requested profession.
+    :raises ObjectDoesNotExist: If the provided profession does not exist.
+    """
+    try:
+        profession = Profession.objects.get(name=profession)
+        professionals = Professional.objects.filter(profession=profession)
+
+    except Professional.DoesNotExist:
+        raise ValidationError("This profession does not have any professionals.")
+    except Profession.DoesNotExist:
+        raise ObjectDoesNotExist("This profession does not exist.")
+
+    data = {
+        "date": day.strftime('%A, %B %d, %Y'),
+        "timezone": f"{user_timezone}",
+        "profession": f"{profession.name}",
+        "previous_week": (datetime.now(tz=user_timezone) - timedelta(days=7)).strftime('%Y%m%d'),
+        "next_week": (datetime.now(tz=user_timezone) + timedelta(days=7)).strftime('%Y%m%d'),
+        # "week":
+    }
+
+    valid_timestamps = []
+    empty = []
+
+
+    for professional in professionals:
+        if professional.working_days.filter(day=day.strftime("%A")).exists():
+            day_timestamps = get_day_timestamps(professional.id, day, user_timezone,
+                                                "schedule")
+            valid_timestamps.append(dict(professional=professional, timestamps=day_timestamps, email=professional.email))
+
+    for valid_timestamp in valid_timestamps:
+        empty = merge_timestamps(empty, valid_timestamp.get("timestamps").get("timestamps"))
+
+    if empty:
+        data["timestamps"] = empty
+    else:
+        data["timestamps"] = [dict(message="No professionals available")]
+
+
+    return data
+
+
+def get_current_and_past_appointments(client_id, user_timezone):
+    """
+    Retrieve and structure data of current and past appointments for a given client.
+
+    Using Django's ORM, this function fetches the current and past appointments of a specific client,
+    filtering based on whether the appointment occurs in the future or past relative
+    to the current time. It structures these appointments into a dictionary
+    format, returning detailed information about each appointment for a better
+    display of records.
+
+    :param client_id: Unique identifier for the client whose appointments are going
+            to be fetched.
+    :param user_timezone: The timezone of the user to localize
+            appointment start and end times.
+
+    Raises:
+        ValidationError: If the provided client_id does not correspond to an
+            existing client.
+
+    Returns:
+        dict: A dictionary with two keys, "current" and "past", representing lists
+            of the client's current and past appointment details, respectively,
+            including metadata about professionals, prices, and times.
+    """
+
+    try:
+        client = Client.objects.get(pk=client_id)
+    except Client.DoesNotExist:
+        raise ValidationError("This client does not exist.")
+
+    current_appointments = Appointment.objects.filter(client=client, start_time__gte=timezone.now()).order_by('start_time')
+    past_appointments = Appointment.objects.filter(client=client, start_time__lt=timezone.now()).order_by('-start_time')
+
+    current_appointments_list = []
+    past_appointments_list = []
+
+    for appointment in current_appointments:
+        current_appointments_list.append({
+            "id": appointment.id,
+            "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
+            "profession": appointment.profession.name,
+            "start_time": timezone.localtime(appointment.start_time, user_timezone).strftime("%I:%M %p"),
+            "end_time": timezone.localtime(appointment.end_time, user_timezone).strftime("%I:%M %p"),
+            "date": timezone.localtime(appointment.start_time, user_timezone).strftime('%a, %B %d, %I:%M %p'),
+            "paid": appointment.paid,
+            "price": appointment.professional.price_per_hour,
+        })
+
+    for appointment in past_appointments:
+        past_appointments_list.append({
+            "id": appointment.id,
+            "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
+            "profession": appointment.profession.name,
+            "start_time": timezone.localtime(appointment.start_time, user_timezone).strftime("%I:%M %p"),
+            "end_time": timezone.localtime(appointment.end_time, user_timezone).strftime("%I:%M %p"),
+            "date": timezone.localtime(appointment.start_time, user_timezone).strftime("%A, %B %d, %Y"),
+            "price": appointment.professional.price_per_hour,
+        })
+
+    data = {
+        "current": current_appointments_list,
+        "past": past_appointments_list
+    }
+
+    return data

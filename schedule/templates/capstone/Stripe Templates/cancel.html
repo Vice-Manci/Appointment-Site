@@ -1,0 +1,22 @@
+{% extends "capstone/layout.html" %}
+{% load static %}
+
+{% block body %}
+    <div class="container-md px-0 px-sm-4 mt-3 mt-md-4">
+        <div class="container-fluid">
+            <h3 class="text-center text-md-start">Payment Cancelled</h3>
+            <p class="text-center text-md-start text-secondary">Your payment has been cancelled.</p>
+            <hr>
+            <p class="text-center text-sm-start">
+                However, your {{ appointment.start_time }} appointment with {{ appointment.professional.first_name }}
+                {{ appointment.professional.last_name }} has not been cancelled, and you can
+                try to pay again clicking the button below.
+            </p>
+            <div class="text-center text-sm-start">
+                <a href="{% url 'create_checkout_session' appointment.id %}" class="btn btn-success">Pay again</a>
+                <a href="{% url 'account' %}" class="btn btn-secondary">Go back</a>
+            </div>
+        </div>
+    </div>
+    <script src="https://js.stripe.com/v3/"></script>
+{% endblock %}

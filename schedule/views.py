@@ -1,9 +1,12 @@
 from datetime import datetime
 from json import loads
+import logging
+from zoneinfo import ZoneInfo
 
 import pytz
 import stripe
 
+from concurrent.futures import ThreadPoolExecutor
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
@@ -11,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse, HttpResponse
+from django.http import HttpRequest, JsonResponse, HttpResponse
 from django.shortcuts import render, redirect
 from django.urls.exceptions import NoReverseMatch
 from django.utils import timezone
@@ -25,8 +28,8 @@ from .util import get_week_timestamps, get_appointment_details, get_available_ap
 
 
 # Helper functions
-def get_timezone(request):
-    tzname = request.COOKIES.get('django_timezone')
+def get_timezone(request: HttpRequest):
+    tzname: str | None = request.COOKIES.get('django_timezone')
     if tzname:
         user_timezone = pytz.timezone(tzname)
     else:
@@ -35,9 +38,65 @@ def get_timezone(request):
 
     return user_timezone
 
+_mail_executor = ThreadPoolExecutor(max_workers=2)
+logger = logging.getLogger(__name__)
+
+def _send_confirmation_email(appointment_id: int, client_tz) -> None:
+    from django.db import connections
+    from schedule.models import Appointment
+
+    try:
+        appointment = Appointment.objects.select_related(
+            "client", "professional", "profession"
+        ).get(pk=appointment_id)
+
+        client_dt = appointment.start_time.astimezone(client_tz)
+        pro_tz = (
+            ZoneInfo(appointment.professional.timezone)
+            if isinstance(appointment.professional.timezone, str)
+            else appointment.professional.timezone
+        )
+        pro_dt = appointment.start_time.astimezone(pro_tz)
+
+        try:
+            send_mail(
+                subject="Appointment created - Scheduling System",
+                message=(
+                    f"Your {client_dt.strftime('%a, %B %d at %H:%M')} {client_tz} "
+                    f"{appointment.profession} appointment has been created."
+                ),
+                from_email=settings.EMAIL_HOST_USER,
+                recipient_list=[appointment.client.email],
+                fail_silently=False,
+            )
+        except Exception:
+            logger.exception("Failed sending confirmation email to client for appointment %s", appointment_id)
+
+        try:
+            send_mail(
+                subject="Appointment created - Scheduling System",
+                message=(
+                    f"{appointment.client.get_full_name()} created a "
+                    f"{pro_dt.strftime('%a, %B %d at %H:%M')} {appointment.professional.timezone} "
+                    f"{appointment.profession} appointment with you."
+                ),
+                from_email=settings.EMAIL_HOST_USER,
+                recipient_list=[appointment.professional.email],
+                fail_silently=False,
+            )
+        except Exception:
+            logger.exception("Failed sending confirmation email to professional for appointment %s", appointment_id)
+    finally:
+        connections.close_all()
+
+
+def queue_confirmation_email(appointment_id: int, client_tz) -> None:
+    transaction.on_commit(
+        lambda: _mail_executor.submit(_send_confirmation_email, appointment_id, client_tz)
+    )
 
 # Create your views here.
-def index(request):
+def index(request: HttpRequest):
     return render(request, "capstone/index.html")
 
 
@@ -298,6 +357,7 @@ def render_schedule(request):
 @login_required
 @transaction.atomic
 def create_appointment(request):
+    client_timezone = get_timezone(request)
     if request.method == "POST":
         data = loads(request.body)
         date = data["date"]
@@ -309,8 +369,8 @@ def create_appointment(request):
         end_time = datetime.strptime(
             f"{date}, {data['endTime']}", '%A, %B %d, %Y, %I:%M%p')
 
-        start_time = get_timezone(request).localize(start_time)
-        end_time = get_timezone(request).localize(end_time)
+        start_time = client_timezone.localize(start_time)
+        end_time = client_timezone.localize(end_time)
 
         try:
             client = request.user.username
@@ -324,10 +384,8 @@ def create_appointment(request):
                     profession=Profession.objects.get(name=profession))
                 appointment.super()
 
-                send_mail("Appointment created - Scheduling System",
-                          f"Your {appointment.start_time.astimezone(get_timezone(request)).strftime('%a, %B %d at %H:%M')} appointment on timezone: {str(get_timezone(request))} has been created.",
-                          settings.EMAIL_HOST_USER,
-                          [appointment.client.email, appointment.professional.email])
+                queue_confirmation_email(appointment_id=appointment.pk, client_tz=client_timezone)
+
                 messages.success(request, "Appointment created successfully.")
                 return HttpResponse(status=200)
         except Client.DoesNotExist:

@@ -4,7 +4,6 @@ function getCookie(name) {
     const cookies = document.cookie.split(";");
     for (let i = 0; i < cookies.length; i++) {
       const cookie = cookies[i].trim();
-      // Does this cookie string begin with the name we want?
       if (cookie.substring(0, name.length + 1) === name + "=") {
         cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
         break;
@@ -14,137 +13,148 @@ function getCookie(name) {
   return cookieValue;
 }
 
-function availableRenderer(response) {
-    const schedule = document.querySelector("#schedule");
-    const calendar = document.querySelector("#calendar");
-    const date = document.querySelector("#date1");
+function availableRenderer(data) {
+  const calendar = document.querySelector("#calendar");
+  const dateLabel = document.querySelector("#date1");
 
-    const dateModal = document.querySelector("#dateModal");
-    const startTime = document.querySelector("#start");
-    const endTime = document.querySelector("#end");
-    const profession = document.querySelector("#profession");
-    const professionalElement = document.querySelector("#professional");
+  calendar.innerHTML = "";
+  dateLabel.textContent = data.date || "";
 
-    calendar.innerHTML = "";
+  document.querySelectorAll(".form").forEach((element) => {
+    element.textContent = "";
+  });
 
-    const createAppointment = document.querySelectorAll(".form");
+  if (data.message || !Array.isArray(data.slots) || data.slots.length === 0) {
+    const alert = document.createElement("div");
+    alert.className = "alert alert-warning w-100";
+    alert.textContent = data.message || "No professionals available";
+    calendar.append(alert);
+    return;
+  }
 
-    createAppointment.forEach((element) => {
-        element.innerHTML = "";
-    })
+  data.slots.forEach((slot) => {
+    if (!slot || !slot.start_time || !slot.end_time) {
+      const alert = document.createElement("div");
+      alert.className = "alert alert-warning w-100";
+      alert.textContent = data.message || "No professionals available";
+      calendar.append(alert);
+      return;
+    }
+    const row = document.createElement("div");
+    row.className = "col-12 mb-3";
 
-    response.json().then((response) => {
-        date.textContent = response.date;
+    const card = document.createElement("div");
+    card.className = "card shadow-sm";
 
-        response.timestamps.forEach((timestamp) => {
-            if (timestamp.message) {
-                const message = document.createElement("div");
-                message.classList.add("alert");
-                message.classList.add("alert-warning");
-                message.textContent = timestamp.message;
-                calendar.append(message);
-            } else {
-                const div = document.createElement("div");
-                div.classList.add("col");
-                div.classList.add("p-2");
-                const button = document.createElement("a");
-                button.textContent = `${timestamp.start_time} - ${timestamp.end_time}`;
-                button.href = "#";
-                button.classList.add("text-decoration-none");
-                button.classList.add("text-color-primary");
-                button.setAttribute("data-bs-toggle", "modal");
-                button.setAttribute("data-bs-target", "#exampleModal");
-                button.setAttribute("data-bs", timestamp.id);
+    const body = document.createElement("div");
+    body.className =
+      "card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3";
 
-                button.addEventListener("click", () => {
-                    dateModal.textContent = response.date;
-                    startTime.textContent = timestamp.start_time
-                    endTime.textContent = timestamp.end_time
-                    profession.textContent = response.profession
-                    professionalElement.innerHTML = "";
+    const timeInfo = document.createElement("div");
+    timeInfo.className = "text-start";
+    timeInfo.innerHTML = `<strong>${slot.start_time} - ${slot.end_time}</strong><div class="small text-body-secondary">${slot.duration || "59 minutes"}</div>`;
 
-                    const hiddenInput = document.querySelector("#hidden");
-                    hiddenInput.value = JSON.stringify(
-                        {date: `${response.date}`,
-                            startTime: `${timestamp.start_time}`, endTime: `${timestamp.end_time}`,
-                            profession: `${response.profession}`
-                        }
-                    );
+    const proList = document.createElement("div");
+    proList.className =
+      "d-flex flex-wrap gap-2 justify-content-start justify-content-md-end";
 
-                    timestamp.professionals.forEach((professional) => {
-                        const option = document.createElement("option");
-                        option.value = professional[1];
-                        option.textContent = professional[0];
-                        professionalElement.append(option)
-                    })
-                });
-                div.append(button);
-                calendar.append(div);
-            }
+    (slot.professionals || []).forEach((pro) => {
+      // alert(pro)
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-outline-primary btn-sm";
+      btn.textContent = `${pro.name} · $${pro.price_per_hour}/hr`;
+      btn.dataset.bsToggle = "modal";
+      btn.dataset.bsTarget = "#exampleModal";
+
+      btn.addEventListener("click", () => {
+        document.querySelector("#dateModal").textContent = data.date;
+        document.querySelector("#start").textContent = slot.start_time;
+        document.querySelector("#end").textContent = slot.end_time;
+        document.querySelector("#profession").textContent = data.profession;
+
+        const select = document.querySelector("#professional");
+        select.innerHTML = "";
+        const opt = document.createElement("option");
+        opt.value = pro.username;
+        opt.textContent = `${pro.name} ($${pro.price_per_hour}/hr)`;
+        select.append(opt);
+
+        document.querySelector("#hidden").value = JSON.stringify({
+          date: data.date,
+          startTime: slot.start_time,
+          endTime: slot.end_time,
+          profession: data.profession,
+          professional: pro.username,
         });
-    })
+      });
+
+      proList.append(btn);
+    });
+
+    body.append(timeInfo, proList);
+    card.append(body);
+    row.append(card);
+    calendar.append(row);
+  });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    const form = document.querySelector("#form");
-    const createAppointment = document.querySelector("#createAppointment");
+  const form = document.querySelector("#form");
+  const createAppointment = document.querySelector("#createAppointment");
+  const available = document.querySelector("#available");
 
-    const available = document.querySelector("#available");
-    available.style.display = "none";
+  available.style.display = "none";
 
-    form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const data = new FormData(form);
-        await fetch(`${data.get("url")}`, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "X-CSRFToken": getCookie("csrftoken"),
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                date: data.get("date"),
-                profession: data.get("professions"),
-            })
-        }).then(async (response) => {
-            if (response.status === 200) {
-                available.style.display = "block";
-                await availableRenderer(response)
-            } else if (response.status === 400) {
-                alert(response.message);
-            } else if (response.status === 406) {
-                response.json().then(response => {
-                    alert(response.message);
-                })
-            } else if (response.status === 418) {
-                // If you're seeing this, I'm a teapot
-                console.log("I'm a teapot");
-                window.sleeptimer = 100
-                window.location.reload()
-            }
-        })
-    })
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
 
-    createAppointment.addEventListener("submit", async (event) => {
-        event.preventDefault();
+    const response = await fetch(`${data.get("url")}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRFToken": getCookie("csrftoken"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        date: data.get("date"),
+        profession: data.get("professions"),
+      }),
+    });
 
-        const data = new FormData(document.querySelector("#createAppointment"));
-        const details = JSON.parse(data.get("profession"));
-        details.professional = data.get("professional");
+    if (response.status === 200) {
+      const json = await response.json();
+      available.style.display = "block";
+      availableRenderer(json);
+    } else if (response.status === 400 || response.status === 406) {
+      const err = await response.json().catch(() => ({}));
+      alert(err.message || "Request error");
+    } else if (response.status === 418) {
+      console.log("I'm a teapot");
+      window.location.reload();
+    }
+  });
 
-        await fetch(`/api/appointment/create`, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "X-CSRFToken": getCookie("csrftoken"),
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify(details)
-        }).then(async (response) => {
-            if (response.status === 200) {
-                window.location.reload()
-            }
-        })
+  createAppointment.addEventListener("submit", async (event) => {
+    event.preventDefault();
 
-    })
-})
+    const data = new FormData(createAppointment);
+    const details = JSON.parse(data.get("profession"));
+    details.professional = data.get("professional") || details.professional;
+
+    const response = await fetch("/api/appointment/create", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRFToken": getCookie("csrftoken"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(details),
+    });
+
+    if (response.status === 200) {
+      window.location.reload();
+    }
+  });
+});

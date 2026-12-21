@@ -1,0 +1,11 @@
+# Environment variables & secrets
+env
+
+# Python / Django cache & database files
+__pycache__/
+*.pyc
+db.sqlite3
+
+# Editor & OS files
+.vscode/
+.DS_Store

@@ -1,12 +1,12 @@
-import pytz
-from django.core.exceptions import ValidationError
-from django.db import models
-from django.contrib.auth.models import AbstractUser, Group, Permission
-from django.utils import timezone
-from django.core.validators import MaxValueValidator, MinValueValidator
-
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import pytz
+from django.contrib.auth.models import AbstractUser, Group, Permission
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
 
 
 # Create your models here.
@@ -43,9 +43,7 @@ class Professional(AbstractUser):
     def clean(self):
         if self.start_working_hours >= self.end_working_hours:
             raise ValidationError("End working hours must be after start working hours")
-        if not (self.first_name or self.last_name):
-            raise ValidationError("First name or last name must be set")
-        elif len(self.first_name) <= 1 or len(self.last_name) <= 1:
+        if not (self.first_name or self.last_name) or len(self.first_name) <= 1 or len(self.last_name) <= 1:
             raise ValidationError("First name or last name must be set")
 
     def super(self, *args, **kwargs):
@@ -76,9 +74,7 @@ class Client(AbstractUser):
         verbose_name_plural = "Clients"
 
     def clean(self):
-        if not (self.first_name or self.last_name):
-            raise ValidationError("First name or last name must be set")
-        elif len(self.first_name) <= 1 or len(self.last_name) <= 1:
+        if not (self.first_name or self.last_name) or len(self.first_name) <= 1 or len(self.last_name) <= 1:
             raise ValidationError("First name or last name must be set")
 
     def super(self, *args, **kwargs):
@@ -110,7 +106,7 @@ class Appointment(models.Model):
             professional_timezone = ZoneInfo(self.professional.timezone)
         except TypeError:
             if self.professional.timezone is not str:
-                raise ValidationError(f"Timezone must be a string.")
+                raise ValidationError("Timezone must be a string.")
         except Exception:
             raise ValidationError(f"Invalid timezone: {self.professional.timezone}.")
 
@@ -126,7 +122,7 @@ class Appointment(models.Model):
         ).exclude(pk=self.pk)
 
         if overlapping_appointments.exists():
-            raise ValidationError(f"""This appointment overlaps with another appointment. 
+            raise ValidationError(f"""This appointment overlaps with another appointment.
             The appointment must start after {overlapping_appointments.first().end_time.strftime('%H:%M')}.""")
 
         local_start_time = timezone.localtime(self.start_time, timezone=professional_timezone)
@@ -157,8 +153,8 @@ class Appointment(models.Model):
                                               utc_end_professional):
             print(f"Current tz: {timezone.get_current_timezone()}")
             raise ValidationError(
-                f"""The appointment time is outside the professional's working hours 
- {utc_start_professional.astimezone(timezone.get_current_timezone())} to 
+                f"""The appointment time is outside the professional's working hours
+ {utc_start_professional.astimezone(timezone.get_current_timezone())} to
  {utc_end_professional.astimezone(timezone.get_current_timezone())}.""")
 
         # Check profession for the appointment
@@ -183,5 +179,5 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f"""Professional: {self.professional.first_name} {self.professional.last_name}.
-        Date and time: {self.start_time.strftime('%a, %B %d')}. 
+        Date and time: {self.start_time.strftime('%a, %B %d')}.
         {self.start_time.strftime('%H:%M')} - {self.end_time.strftime('%H:%M')} UTC."""

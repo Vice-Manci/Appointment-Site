@@ -1,5 +1,6 @@
 # Environment variables & secrets
 env
+.env 
 
 # Python / Django cache & database files
 __pycache__/

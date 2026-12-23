@@ -1,19 +1,28 @@
+import calendar
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import calendar
 
 import pytz
-from django.core.exceptions import ValidationError, ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.utils import timezone
 
-from .models import Appointment, Professional, Profession, ProfessionalWorkingDay, Client
+from .models import (
+    Appointment,
+    Client,
+    Profession,
+    Professional,
+    ProfessionalWorkingDay,
+)
 
 """
     Appointments and Schedule API
     - Vicente Mancilla 2024/25
 """
 
-def get_day_timestamps(user_id: Professional.pk, date: datetime.date, user_timezone=None, *args):
+
+def get_day_timestamps(
+    user_id: Professional.pk, date: datetime.date, user_timezone=None, *args
+):
     """
     This method takes four arguments: User ID, the day you want to query using the Django ORM,
     the user's timezone for convertion and one last optional argument: schedule.
@@ -40,7 +49,9 @@ def get_day_timestamps(user_id: Professional.pk, date: datetime.date, user_timez
     delta = end_working_hours - start_working_hours
 
     appointments = list(
-        Appointment.objects.select_related("client", "professional", "profession").filter(
+        Appointment.objects.select_related(
+            "client", "professional", "profession"
+        ).filter(
             professional=professional,
             start_time__lt=end_working_hours,
             end_time__gt=start_working_hours,
@@ -95,8 +106,12 @@ def get_day_timestamps(user_id: Professional.pk, date: datetime.date, user_timez
                     block_details = {
                         "type": "appointment",
                         "id": coinciding_appointment.id,
-                        "start_time": coinciding_appointment.start_time.astimezone(tz).strftime("%I:%M%p"),
-                        "end_time": coinciding_appointment.end_time.astimezone(tz).strftime("%I:%M%p"),
+                        "start_time": coinciding_appointment.start_time.astimezone(
+                            tz
+                        ).strftime("%I:%M%p"),
+                        "end_time": coinciding_appointment.end_time.astimezone(
+                            tz
+                        ).strftime("%I:%M%p"),
                         "duration": f"{int(coinciding_appointment.duration())} minutes",
                         "profession": coinciding_appointment.profession.name,
                         "professional": (
@@ -137,6 +152,7 @@ def get_day_timestamps(user_id: Professional.pk, date: datetime.date, user_timez
 
     return data
 
+
 def get_week(day=None):
     """
     Using timezone.now() or any given day, this function returns a list of the days of the week.
@@ -145,17 +161,16 @@ def get_week(day=None):
     :return: A list of datetime.date objects from Monday to Sunday.
     """
 
-
     if not day:
         day = timezone.now().date()
 
-    offset_days = (calendar.MONDAY + day.weekday())
+    offset_days = calendar.MONDAY + day.weekday()
     monday = day - timedelta(days=offset_days)
 
     result = []
 
     for day in range(7):
-        result.append(monday+timedelta(days=day))
+        result.append(monday + timedelta(days=day))
 
     return result
 
@@ -176,9 +191,9 @@ def get_week_timestamps(user_id, day, user_timezone):
     week = get_week(day)
 
     data = {
-        "previous_week": (day - timedelta(days=7)).strftime('%Y-%m-%d'),
-        "next_week": (day + timedelta(days=7)).strftime('%Y-%m-%d'),
-      # "schedule": schedule_list
+        "previous_week": (day - timedelta(days=7)).strftime("%Y-%m-%d"),
+        "next_week": (day + timedelta(days=7)).strftime("%Y-%m-%d"),
+        # "schedule": schedule_list
     }
 
     schedule_list = []
@@ -206,21 +221,24 @@ def get_appointment_details(appointment_id, user_timezone=None):
         raise ValueError("This appointment does not exist.")
 
     if not user_timezone:
-        raise UnboundLocalError('You must specify a timezone.')
+        raise UnboundLocalError("You must specify a timezone.")
 
     data = {
         "timezone": f"{user_timezone}",
         "client": f"{appointment.client.first_name} {appointment.client.last_name}",
         "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
         "date": f"{appointment.start_time.astimezone(user_timezone).strftime('%a, %B %d')}",
-        "start_time": appointment.start_time.astimezone(user_timezone).strftime('%I:%M%p'),
-        "end_time": appointment.end_time.astimezone(user_timezone).strftime('%I:%M%p'),
+        "start_time": appointment.start_time.astimezone(user_timezone).strftime(
+            "%I:%M%p"
+        ),
+        "end_time": appointment.end_time.astimezone(user_timezone).strftime("%I:%M%p"),
         "profession": appointment.profession.name,
         "price": appointment.professional.price_per_hour,
         "paid": appointment.paid,
     }
 
     return data
+
 
 def merge_timestamps(timestamps1, timestamps2):
     """
@@ -230,6 +248,7 @@ def merge_timestamps(timestamps1, timestamps2):
     entries, merges and deduplicates associated professionals by username while preserving
     dict objects (with fallback support for legacy [label, username] pairs).
     """
+
     def parse_time(time_str):
         return datetime.strptime(time_str, "%I:%M%p")
 
@@ -237,7 +256,10 @@ def merge_timestamps(timestamps1, timestamps2):
         by_key = {}
         for prof in prof_list or []:
             if isinstance(prof, dict):
-                key = prof.get("username") or f"{prof.get('name', '')}|{prof.get('price_per_hour', '')}"
+                key = (
+                    prof.get("username")
+                    or f"{prof.get('name', '')}|{prof.get('price_per_hour', '')}"
+                )
                 by_key[key] = prof
             elif isinstance(prof, (list, tuple)) and len(prof) >= 2:
                 label, username = prof[0], prof[1]
@@ -263,10 +285,14 @@ def merge_timestamps(timestamps1, timestamps2):
         key = (item2["type"], item2["start_time"])
         entry2 = dict(item2)
         if entry2.get("type") != "appointment":
-            entry2["professionals"] = normalize_professionals(entry2.get("professionals"))
+            entry2["professionals"] = normalize_professionals(
+                entry2.get("professionals")
+            )
 
         if key in merged and entry2.get("type") != "appointment":
-            combined = (merged[key].get("professionals") or []) + (entry2.get("professionals") or [])
+            combined = (merged[key].get("professionals") or []) + (
+                entry2.get("professionals") or []
+            )
             merged[key]["professionals"] = normalize_professionals(combined)
         else:
             merged[key] = entry2
@@ -274,7 +300,6 @@ def merge_timestamps(timestamps1, timestamps2):
     merged_list = list(merged.values())
     merged_list.sort(key=lambda x: parse_time(x["start_time"]))
     return merged_list
-
 
 
 def get_available_appointments(profession, day, user_timezone):
@@ -298,40 +323,48 @@ def get_available_appointments(profession, day, user_timezone):
     """
     try:
         profession = Profession.objects.get(name=profession)
-        professionals = Professional.objects.filter(profession=profession)
 
-    except Professional.DoesNotExist:
-        raise ValidationError("This profession does not have any professionals.")
     except Profession.DoesNotExist:
-        raise ObjectDoesNotExist("This profession does not exist.")
+        raise ValidationError("This profession does not exist.")
+
+    professionals = Professional.objects.filter(profession=profession)
+    if not professionals.exists():
+        raise ValidationError("This profession does not have any professionals.")
 
     data = {
-        "date": day.strftime('%A, %B %d, %Y'),
+        "date": day.strftime("%A, %B %d, %Y"),
         "timezone": f"{user_timezone}",
         "profession": f"{profession.name}",
-        "previous_week": (datetime.now(tz=user_timezone) - timedelta(days=7)).strftime('%Y%m%d'),
-        "next_week": (datetime.now(tz=user_timezone) + timedelta(days=7)).strftime('%Y%m%d'),
+        "previous_week": (day - timedelta(days=7)).strftime("%Y%m%d"),
+        "next_week": (day + timedelta(days=7)).strftime("%Y%m%d"),
         # "week":
     }
 
     valid_timestamps = []
     empty = []
 
-
     for professional in professionals:
         if professional.working_days.filter(day=day.strftime("%A")).exists():
-            day_timestamps = get_day_timestamps(professional.id, day, user_timezone,
-                                                "schedule")
-            valid_timestamps.append(dict(professional=professional, timestamps=day_timestamps, email=professional.email))
+            day_timestamps = get_day_timestamps(
+                professional.id, day, user_timezone, "schedule"
+            )
+            valid_timestamps.append(
+                dict(
+                    professional=professional,
+                    timestamps=day_timestamps,
+                    email=professional.email,
+                )
+            )
 
     for valid_timestamp in valid_timestamps:
-        empty = merge_timestamps(empty, valid_timestamp.get("timestamps").get("timestamps"))
+        empty = merge_timestamps(
+            empty, valid_timestamp.get("timestamps").get("timestamps")
+        )
 
     if empty:
-        data["slots"] = empty
+        data["slots"] = attach_contiguous_block_counts(empty)
     else:
         data["slots"] = [dict(message="No professionals available")]
-
 
     return data
 
@@ -366,39 +399,104 @@ def get_current_and_past_appointments(client_id, user_timezone):
     except Client.DoesNotExist:
         raise ValidationError("This client does not exist.")
 
-    current_appointments = Appointment.objects.filter(client=client, start_time__gte=timezone.now()).order_by('start_time')
-    past_appointments = Appointment.objects.filter(client=client, start_time__lt=timezone.now()).order_by('-start_time')
+    current_appointments = Appointment.objects.filter(
+        client=client, start_time__gte=timezone.now()
+    ).order_by("start_time")
+    past_appointments = Appointment.objects.filter(
+        client=client, start_time__lt=timezone.now()
+    ).order_by("-start_time")
 
     current_appointments_list = []
     past_appointments_list = []
 
     for appointment in current_appointments:
-        current_appointments_list.append({
-            "id": appointment.id,
-            "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
-            "profession": appointment.profession.name,
-            "start_time": timezone.localtime(appointment.start_time, user_timezone).strftime("%I:%M %p"),
-            "end_time": timezone.localtime(appointment.end_time, user_timezone).strftime("%I:%M %p"),
-            "date": timezone.localtime(appointment.start_time, user_timezone).strftime('%a, %B %d, %I:%M %p'),
-            "paid": appointment.paid,
-            "price": appointment.professional.price_per_hour,
-        })
+        current_appointments_list.append(
+            {
+                "id": appointment.id,
+                "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
+                "profession": appointment.profession.name,
+                "start_time": timezone.localtime(
+                    appointment.start_time, user_timezone
+                ).strftime("%I:%M %p"),
+                "end_time": timezone.localtime(
+                    appointment.end_time, user_timezone
+                ).strftime("%I:%M %p"),
+                "date": timezone.localtime(
+                    appointment.start_time, user_timezone
+                ).strftime("%a, %B %d, %I:%M %p"),
+                "paid": appointment.paid,
+                "price": appointment.professional.price_per_hour,
+            }
+        )
 
     for appointment in past_appointments:
-        past_appointments_list.append({
-            "id": appointment.id,
-            "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
-            "profession": appointment.profession.name,
-            "start_time": timezone.localtime(appointment.start_time, user_timezone).strftime("%I:%M %p"),
-            "end_time": timezone.localtime(appointment.end_time, user_timezone).strftime("%I:%M %p"),
-            "date": timezone.localtime(appointment.start_time, user_timezone).strftime("%A, %B %d, %Y"),
-            "price": appointment.professional.price_per_hour,
-        })
+        past_appointments_list.append(
+            {
+                "id": appointment.id,
+                "professional": f"{appointment.professional.first_name} {appointment.professional.last_name}",
+                "profession": appointment.profession.name,
+                "start_time": timezone.localtime(
+                    appointment.start_time, user_timezone
+                ).strftime("%I:%M %p"),
+                "end_time": timezone.localtime(
+                    appointment.end_time, user_timezone
+                ).strftime("%I:%M %p"),
+                "date": timezone.localtime(
+                    appointment.start_time, user_timezone
+                ).strftime("%A, %B %d, %Y"),
+                "price": appointment.professional.price_per_hour,
+            }
+        )
 
-    data = {
-        "current": current_appointments_list,
-        "past": past_appointments_list
-    }
+    data = {"current": current_appointments_list, "past": past_appointments_list}
 
     return data
 
+
+def attach_contiguous_block_counts(slots, max_blocks: int = 4):
+    """
+    Para cada slot 'empty', agrega en cada profesional su `max_contiguous_blocks`
+    (cuantos bloques consecutivos de 59 min tiene libres desde ese start_time).
+    """
+    if not slots:
+        return slots
+
+    parsed_starts = [datetime.strptime(s["start_time"], "%I:%M%p") for s in slots]
+
+    for i, slot in enumerate(slots):
+        if slot.get("type") != "empty":
+            continue
+
+        for prof in slot.get("professionals", []):
+            username = prof.get("username")
+            if not username:
+                continue
+
+            count = 0
+            expected_prev = None
+            for j in range(i, len(slots)):
+                if count >= max_blocks:
+                    break
+                candidate = slots[j]
+                if candidate.get("type") != "empty":
+                    break
+
+                current_start = parsed_starts[j]
+                if expected_prev is not None and (
+                    current_start - expected_prev
+                ) != timedelta(hours=1):
+                    break
+
+                has_prof = any(
+                    p.get("username") == username
+                    for p in candidate.get("professionals", [])
+                )
+                if not has_prof:
+                    break
+
+                count += 1
+                expected_prev = current_start
+
+            prof["max_contiguous_blocks"] = count
+
+    return slots

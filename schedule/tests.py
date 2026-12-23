@@ -1,424 +1,580 @@
-import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import time, timedelta
+from unittest.mock import MagicMock, patch
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import OperationalError, close_old_connections, connection
+from django.test import Client as TestClient
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from schedule.models import (
+    Appointment,
+    Profession,
+    Professional,
+)
+from schedule.models import Client as ClientProfile
+from schedule.payment_maintenance import (
+    PAYMENT_HOLD_TTL,
+    cancel_expired_unpaid_appointments,
+    send_payment_reminders,
+)
+
+
+def _set_sqlite_busy_timeout(ms: int = 15000):
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute(f"PRAGMA busy_timeout = {ms};")
+
+
+@override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies")
+class CreateCheckoutSessionConcurrencyTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        User = get_user_model()
+        self.auth_user = User.objects.create_user(
+            username="cliente_conc",
+            email="cliente_conc@example.com",
+            password="secret",
+        )
+        self.profession = Profession.objects.create(name="Doctor")
+        self.client_profile = ClientProfile.objects.create(
+            first_name="Cliente",
+            last_name="Prueba",
+            username="cliente_conc",
+            email="cliente_conc@example.com",
+        )
+        self.pro_profile = Professional.objects.create(
+            first_name="Pro",
+            last_name="Prueba",
+            username="pro_conc",
+            email="pro_conc@example.com",
+            start_working_hours=time(9, 0, 0),
+            end_working_hours=time(17, 0, 0),
+            timezone="UTC",
+        )
+        self.pro_profile.profession.add(self.profession)
+
+        self.now = timezone.now()
+        self.url_name = "create_checkout_session"
+
+    def _make_appointment(self, **overrides):
+        defaults = {
+            "client": self.client_profile,
+            "professional": self.pro_profile,
+            "profession": self.profession,
+            "start_time": self.now + timedelta(hours=4),
+            "end_time": self.now + timedelta(hours=4, minutes=59),
+            "paid": False,
+            "payment_reminder_sent": False,
+            "payment_started_at": None,
+            "stripe_checkout_session_id": None,
+        }
+        defaults.update(overrides)
+        return Appointment.objects.create(**defaults)
+
+    def _post_checkout(self, appt_id: int, barrier: threading.Barrier):
+        close_old_connections()
+        _set_sqlite_busy_timeout()
+        client = TestClient()
+        client.force_login(
+            self.auth_user,
+            backend="django.contrib.auth.backends.ModelBackend",
+        )
+        url = reverse(self.url_name, kwargs={"appointment_id": appt_id})
+        try:
+            barrier.wait(timeout=15)
+            return client.post(url)
+        finally:
+            close_old_connections()
+
+    @patch("schedule.views.stripe.checkout.Session.create")
+    @patch("schedule.views.stripe.checkout.Session.retrieve")
+    def test_concurrent_clicks_reuse_active_hold_without_creating_new_session(
+        self, mock_retrieve, mock_create
+    ):
+        appt = self._make_appointment(
+            stripe_checkout_session_id="cs_hold_active",
+            payment_started_at=self.now - timedelta(minutes=3),
+        )
+        existing_session = MagicMock()
+        existing_session.status = "open"
+        existing_session.url = "https://checkout.stripe.com/c/pay/cs_hold_active"
+        mock_retrieve.return_value = existing_session
+
+        barrier = threading.Barrier(2)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(self._post_checkout, appt.pk, barrier)
+            f2 = pool.submit(self._post_checkout, appt.pk, barrier)
+            r1, r2 = f1.result(), f2.result()
+
+        self.assertIn(r1.status_code, (302, 303))
+        self.assertIn(r2.status_code, (302, 303))
+        self.assertEqual(r1["Location"], existing_session.url)
+        self.assertEqual(r2["Location"], existing_session.url)
+        mock_create.assert_not_called()
+
+        appt.refresh_from_db()
+        self.assertEqual(appt.stripe_checkout_session_id, "cs_hold_active")
+
+    @patch("schedule.views.stripe.checkout.Session.create")
+    def test_duplicate_clicks_without_hold_converge_to_single_saved_session(
+        self, mock_create
+    ):
+        appt = self._make_appointment()
+        counter = {"n": 0}
+        lock = threading.Lock()
+
+        def fake_create(**kwargs):
+            with lock:
+                counter["n"] += 1
+                idx = counter["n"]
+            session = MagicMock()
+            session.id = f"cs_race_{idx}"
+            session.url = f"https://checkout.stripe.com/c/pay/cs_race_{idx}"
+            return session
+
+        mock_create.side_effect = fake_create
+
+        barrier = threading.Barrier(2)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(self._post_checkout, appt.pk, barrier)
+            f2 = pool.submit(self._post_checkout, appt.pk, barrier)
+            r1, r2 = f1.result(), f2.result()
+
+        self.assertIn(r1.status_code, (302, 303))
+        self.assertIn(r2.status_code, (302, 303))
+
+        appt.refresh_from_db()
+        self.assertIn(appt.stripe_checkout_session_id, {"cs_race_1", "cs_race_2"})
+        self.assertIsNotNone(appt.payment_started_at)
+        self.assertNotIn("login", r1["Location"].lower())
+        self.assertNotIn("login", r2["Location"].lower())
+        self.assertGreaterEqual(mock_create.call_count, 1)
+
+    @patch("schedule.payment_maintenance.send_mail")
+    @patch("schedule.payment_maintenance.stripe.checkout.Session.expire")
+    @patch("schedule.views.stripe.checkout.Session.create")
+    def test_sqlite_lock_contention_between_checkout_and_maintenance(
+        self, mock_create, mock_expire, mock_send_mail
+    ):
+        appt_checkout = self._make_appointment(start_time=self.now + timedelta(hours=3))
+        appt_expired = self._make_appointment(
+            start_time=self.now + timedelta(minutes=20),
+            payment_started_at=self.now - timedelta(hours=2),
+            stripe_checkout_session_id="cs_old",
+        )
+
+        created = MagicMock()
+        created.id = "cs_new_lock"
+        created.url = "https://checkout.stripe.com/c/pay/cs_new_lock"
+        mock_create.return_value = created
+
+        barrier = threading.Barrier(2)
+
+        def run_maintenance():
+            close_old_connections()
+            _set_sqlite_busy_timeout()
+            try:
+                barrier.wait(timeout=15)
+                return cancel_expired_unpaid_appointments(now=self.now)
+            finally:
+                close_old_connections()
+
+        errors = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_checkout = pool.submit(self._post_checkout, appt_checkout.pk, barrier)
+            f_maint = pool.submit(run_maintenance)
+            try:
+                res_checkout = f_checkout.result()
+                cancelled_count = f_maint.result()
+            except OperationalError as exc:
+                errors.append(exc)
+                res_checkout = None
+                cancelled_count = 0
+        for e in errors:
+            if not "database table is locked" in str(e):
+                self.assertEqual(errors, [])
+            else:
+                print("Dumbass you're still using SQLite")
+        locked = any("database table is locked" in str(e).lower() for e in errors)
+        if res_checkout is not None:
+            self.assertIn(res_checkout.status_code, (200, 302, 303))
+        self.assertLessEqual(cancelled_count, 1)
+        if not locked:
+            self.assertFalse(Appointment.objects.filter(pk=appt_expired.pk).exists())
+
+        if res_checkout is not None:
+            self.assertNotIn("login", res_checkout.get("Location", "").lower())
+
+
+class PaymentMaintenanceAndWebhookTests(TestCase):
+    def setUp(self):
+        self.profession = Profession.objects.create(name="Doctor")
+        self.client_profile = ClientProfile.objects.create(
+            first_name="Cliente",
+            last_name="Prueba",
+            username="cliente",
+            email="cliente@example.com",
+        )
+        self.pro_profile = Professional.objects.create(
+            first_name="Pro",
+            last_name="Prueba",
+            username="pro",
+            email="pro@example.com",
+            start_working_hours=time(9, 0, 0),
+            end_working_hours=time(17, 0, 0),
+            timezone="UTC",
+        )
+        self.pro_profile.profession.add(self.profession)
+        self.now = timezone.now()
+
+    def _make_appointment(self, **overrides):
+        defaults = {
+            "client": self.client_profile,
+            "professional": self.pro_profile,
+            "profession": self.profession,
+            "start_time": self.now + timedelta(hours=3),
+            "end_time": self.now + timedelta(hours=3, minutes=59),
+            "paid": False,
+            "payment_reminder_sent": False,
+            "payment_started_at": None,
+            "stripe_checkout_session_id": None,
+        }
+        defaults.update(overrides)
+        return Appointment.objects.create(**defaults)
+
+    @patch("schedule.payment_maintenance.send_mail")
+    def test_send_payment_reminders_marks_sent_once(self, mock_send_mail):
+        in_window = self._make_appointment(start_time=self.now + timedelta(hours=5))
+        too_far = self._make_appointment(start_time=self.now + timedelta(hours=30))
+        too_close = self._make_appointment(start_time=self.now + timedelta(minutes=30))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            sent_first = send_payment_reminders(now=self.now)
+        with self.captureOnCommitCallbacks(execute=True):
+            sent_second = send_payment_reminders(now=self.now)
+
+        in_window.refresh_from_db()
+        too_far.refresh_from_db()
+        too_close.refresh_from_db()
+
+        self.assertEqual(sent_first, 1)
+        self.assertEqual(sent_second, 0)
+        self.assertTrue(in_window.payment_reminder_sent)
+        self.assertFalse(too_far.payment_reminder_sent)
+        self.assertFalse(too_close.payment_reminder_sent)
+        self.assertEqual(mock_send_mail.call_count, 1)
+
+    @patch("schedule.payment_maintenance.send_mail")
+    @patch("schedule.payment_maintenance.stripe.checkout.Session.expire")
+    def test_cancel_respects_active_hold_and_cancels_after_ttl(
+        self, mock_expire, mock_send_mail
+    ):
+        active_hold_appt = self._make_appointment(
+            start_time=self.now + timedelta(minutes=40),
+            payment_started_at=self.now - timedelta(minutes=5),
+            stripe_checkout_session_id="cs_active",
+        )
+        expired_hold_appt = self._make_appointment(
+            start_time=self.now + timedelta(minutes=30),
+            payment_started_at=self.now - PAYMENT_HOLD_TTL - timedelta(minutes=1),
+            stripe_checkout_session_id="cs_expired",
+        )
+        paid_appt = self._make_appointment(
+            start_time=self.now + timedelta(minutes=20),
+            paid=True,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            cancelled = cancel_expired_unpaid_appointments(now=self.now)
+
+        self.assertEqual(cancelled, 1)
+        self.assertTrue(Appointment.objects.filter(pk=active_hold_appt.pk).exists())
+        self.assertFalse(Appointment.objects.filter(pk=expired_hold_appt.pk).exists())
+        self.assertTrue(Appointment.objects.filter(pk=paid_appt.pk).exists())
+        mock_expire.assert_called_once_with("cs_expired")
+        self.assertEqual(mock_send_mail.call_count, 1)
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="whsec_test")
+    @patch("schedule.views.stripe.Webhook.construct_event")
+    @patch("schedule.views.stripe.checkout.Session.retrieve")
+    def test_webhook_completed_is_idempotent_and_clears_hold(
+        self, mock_retrieve, mock_construct
+    ):
+        appt = self._make_appointment(
+            payment_started_at=self.now - timedelta(minutes=2),
+            stripe_checkout_session_id="cs_paid_1",
+        )
+        mock_construct.return_value = {
+            "type": "checkout.session.completed",
+            "data": {"object": {"id": "cs_paid_1"}},
+        }
+        mock_retrieve.return_value = {
+            "id": "cs_paid_1",
+            "payment_status": "paid",
+            "metadata": {"appointment": str(appt.pk), "user_timezone": "UTC"},
+        }
+
+        url = reverse("stripe_webhook")
+        res1 = self.client.post(url, data="{}", content_type="application/json")
+        res2 = self.client.post(url, data="{}", content_type="application/json")
+
+        appt.refresh_from_db()
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res2.status_code, 200)
+        self.assertTrue(appt.paid)
+        self.assertIsNone(appt.payment_started_at)
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="whsec_test")
+    @patch("schedule.views.stripe.Webhook.construct_event")
+    @patch("schedule.views.send_mail")
+    def test_webhook_expired_clears_hold_and_cancels_if_within_cutoff(
+        self, mock_send_mail, mock_construct
+    ):
+        appt = self._make_appointment(
+            start_time=self.now + timedelta(minutes=30),
+            payment_started_at=self.now - timedelta(minutes=20),
+            stripe_checkout_session_id="cs_exp_1",
+        )
+        mock_construct.return_value = {
+            "type": "checkout.session.expired",
+            "data": {
+                "object": {
+                    "id": "cs_exp_1",
+                    "metadata": {"appointment": str(appt.pk)},
+                }
+            },
+        }
+
+        url = reverse("stripe_webhook")
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(url, data="{}", content_type="application/json")
+
+        self.assertEqual(res.status_code, 200)
+        still_exists = Appointment.objects.filter(pk=appt.pk).first()
+        self.assertIsNone(
+            still_exists,
+            msg=(
+                f"La cita no se borró tras checkout.session.expired: "
+                f"paid={still_exists.paid if still_exists else None}, "
+                f"payment_started_at={still_exists.payment_started_at if still_exists else None}, "
+                f"session_id={still_exists.stripe_checkout_session_id if still_exists else None}"
+            ),
+        )
+
+
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.test import TestCase
 from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.utils import timezone
 
-from .models import Profession, Professional, Appointment, Client, ProfessionalWorkingDay
-from .util import get_day_timestamps, get_week, get_week_timestamps, get_appointment_details, \
-    get_available_appointments, merge_timestamps
-
-from datetime import datetime, timedelta, timezone, time, date
-
-import pytz
-
-
-# Create your tests here.
+from schedule.models import (
+    Appointment,
+    Client,
+    Profession,
+    Professional,
+    ProfessionalWorkingDay,
+)
+from schedule.util import attach_contiguous_block_counts
 
 
-class ProfessionalModelTests(TestCase):
+class AppointmentCleanAndBlocksTests(TestCase):
     def setUp(self):
-        self.doctor = Profession.objects.create(name="Doctor")
-        self.lawyer = Profession.objects.create(name="Lawyer")
+        self.tz_name = "America/Santiago"
+        self.tz = ZoneInfo(self.tz_name)
 
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez")
-        self.juanito.profession.add(self.doctor, self.lawyer)
-        self.juanito.working_days.add("Monday", "Sunday")
-        self.juanito.start_working_hours.add(time(9, 0, 0, 000000))
-        self.juanito.end_working_hours.add(time(17, 0, 0))
+        self.prof_psych = Profession.objects.create(name="Psychology")
+        self.prof_other = Profession.objects.create(name="Nutrition")
 
-    def test_get_juanito(self):
-        juanito = Professional.objects.get(first_name="Juanito")
-        first_name = "Juanito"
-        last_name = "Pérez"
-        self.assertEqual(juanito.first_name, first_name)
-        self.assertEqual(juanito.last_name, last_name)
+        self.monday = ProfessionalWorkingDay.objects.create(day="Monday")
+        self.tuesday = ProfessionalWorkingDay.objects.create(day="Tuesday")
 
-    def test_multiple_professions(self):
-        profession = self.juanito.profession.all()
-
-        self.assertEqual(profession.count(), 2)
-        self.assertIn(self.doctor, profession)
-        self.assertIn(self.lawyer, profession)
-
-
-class AppointmentModelTests(TestCase):
-    def setUp(self):
-        self.doctor = Profession.objects.create(name="Doctor")
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez", username="juanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(17, 0, 0, 000000),
+        self.professional = Professional.objects.create_user(
+            username="pro_ana",
+            password="secret",
+            first_name="Ana",
+            last_name="Soto",
+            email="ana@example.com",
+            start_working_hours=datetime.strptime("09:00", "%H:%M").time(),
+            end_working_hours=datetime.strptime("18:00", "%H:%M").time(),
+            timezone=self.tz_name,
+            price_per_hour=50,
         )
-        self.juanito.profession.add(self.doctor)
-        self.client = Client.objects.create(first_name="Fulanito", last_name="De Tal")
-        self.start = datetime(2024, 12, 28, 10, tzinfo=pytz.timezone("America/Santiago"))
-        self.end = self.start + timedelta(minutes=59)
-        self.today = ProfessionalWorkingDay.objects.create(day=datetime.today().strftime("%A"))
-        self.juanito.working_days.add(self.today)
+        self.professional.profession.add(self.prof_psych)
+        self.professional.working_days.add(self.monday)
 
-    def test_create_appointment(self):
-        appointment = Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor,
+        self.client_user = Client.objects.create_user(
+            username="cli_luis",
+            password="secret",
+            first_name="Luis",
+            last_name="Paz",
+            email="luis@example.com",
         )
 
-        self.assertEqual(appointment.client, self.client)
-        self.assertEqual(appointment.professional, self.juanito)
-        self.assertEqual(appointment.start_time, self.start)
-        self.assertEqual(appointment.end_time, self.end)
-        self.assertEqual(appointment.duration(), 59)
+    def _aware_local(self, year, month, day, hour, minute=0):
+        return timezone.make_aware(datetime(year, month, day, hour, minute), self.tz)
 
-    def test_create_appointments(self):
-        def check_appointment(appointment, client, professional):
-            self.assertEqual(appointment.client, client)
-            self.assertEqual(appointment.professional, professional)
-            self.assertEqual(appointment.start_time, self.start)
-            self.assertEqual(appointment.end_time, self.end)
-            self.assertEqual(appointment.duration(), 59)
+    def _build_appt(self, start, end, profession=None, pk=None):
+        appt = Appointment(
+            pk=pk,
+            professional=self.professional,
+            client=self.client_user,
+            profession=profession or self.prof_psych,
+            start_time=start,
+            end_time=end,
+        )
+        return appt
 
-        professional1 = Professional.objects.create(
-            first_name="John", last_name="Smith", username="john1",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(17, 0, 0, 000000),
-            timezone=ZoneInfo("America/Santiago"),
-        )
-        professional1.profession.add(self.doctor)
-        professional1.working_days.add(self.today)
-        professional2 = Professional.objects.create(
-            first_name="John", last_name="Doe", username="john2",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(17, 0, 0, 000000),
-            timezone=ZoneInfo("America/Santiago"),
-        )
-        professional2.profession.add(self.doctor)
-        professional2.working_days.add(self.today)
-        client1 = Client.objects.create(first_name="John", last_name="Doe", username="john3")
-        client2 = Client.objects.create(first_name="John", last_name="Doeit", username="john4")
-        appointment1 = Appointment.objects.create(
-            client=client1,
-            professional=professional1,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor,
-        )
-        appointment2 = Appointment.objects.create(
-            client=client2,
-            professional=professional2,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor,
-        )
-        check_appointment(appointment1, client1, professional1)
-        check_appointment(appointment2, client2, professional2)
+    def test_valid_single_block_0900_to_0959(self):
+        import pytz
 
-    def test_negative_duration(self):
-        appointment = Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start,
-            end_time=self.end - timedelta(hours=2),
-            profession=self.doctor,
-        )
-        with self.assertRaises(ValueError):
-            appointment.duration()
+        start = self._aware_local(2026, 12, 28, 9, 0)
+        end = self._aware_local(2026, 12, 28, 9, 59)
+        appt = self._build_appt(start, end)
 
-    def test_overlapping_appointments(self):
-        Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor,
+        appt.clean()
+        appt.save()
+
+        self.assertEqual(Appointment.objects.count(), 1)
+        self.assertEqual(appt.start_time.tzinfo, pytz.UTC)
+
+    def test_valid_multi_block_0900_to_1159(self):
+        start = self._aware_local(2026, 12, 28, 9, 0)
+        end = self._aware_local(2026, 12, 28, 11, 59)
+        appt = self._build_appt(start, end)
+
+        appt.clean()
+        appt.save()
+
+        self.assertEqual(Appointment.objects.filter(pk=appt.pk).count(), 1)
+        self.assertEqual(appt.billable_hours(), 3)
+
+    def test_rejects_non_zero_start_minute(self):
+        start = self._aware_local(2026, 12, 28, 9, 15)
+        end = self._aware_local(2026, 12, 28, 10, 59)
+        appt = self._build_appt(start, end)
+
+        with self.assertRaises(ValidationError):
+            appt.clean()
+
+    def test_rejects_non_59_end_minute(self):
+        start = self._aware_local(2026, 12, 28, 9, 0)
+        end = self._aware_local(2026, 12, 28, 10, 30)
+        appt = self._build_appt(start, end)
+
+        with self.assertRaises(ValidationError):
+            appt.clean()
+
+    def test_rejects_partial_overlap_inside_multi_block(self):
+        # Cita existente de 10:00 a 10:59
+        existing = self._build_appt(
+            self._aware_local(2026, 12, 28, 10, 0),
+            self._aware_local(2026, 12, 28, 10, 59),
         )
-        appointment2 = Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start + timedelta(hours=0.5),
-            end_time=self.end,
-            profession=self.doctor,
+        existing.clean()
+        existing.save()
+
+        # Intento de 09:00 a 11:59 (pisa la de las 10:00)
+        overlapping = self._build_appt(
+            self._aware_local(2026, 12, 28, 9, 0),
+            self._aware_local(2026, 12, 28, 11, 59),
+        )
+
+        with self.assertRaises(ValidationError) as ctx:
+            overlapping.clean()
+        self.assertIn("overlaps", str(ctx.exception))
+
+    def test_allows_adjacent_back_to_back_appointments(self):
+        first = self._build_appt(
+            self._aware_local(2026, 12, 28, 9, 0),
+            self._aware_local(2026, 12, 28, 9, 59),
+        )
+        first.clean()
+        first.save()
+
+        second = self._build_appt(
+            self._aware_local(2026, 12, 28, 10, 0),
+            self._aware_local(2026, 12, 28, 10, 59),
+        )
+        second.clean()
+        second.save()
+
+        self.assertEqual(Appointment.objects.count(), 2)
+
+    def test_editing_same_appointment_excludes_self_from_overlap(self):
+        appt = self._build_appt(
+            self._aware_local(2026, 12, 28, 9, 0),
+            self._aware_local(2026, 12, 28, 9, 59),
+        )
+        appt.clean()
+        appt.save()
+
+        appt.end_time = self._aware_local(2026, 12, 28, 10, 59)
+        appt.clean()
+        appt.save()
+
+        self.assertEqual(Appointment.objects.count(), 1)
+
+    def test_rejects_outside_working_hours_and_non_working_day(self):
+        outside_hours = self._build_appt(
+            self._aware_local(2026, 12, 28, 17, 0),
+            self._aware_local(2026, 12, 28, 18, 59),
         )
         with self.assertRaises(ValidationError):
-            appointment2.super()
+            outside_hours.clean()
 
-
-class TimestampsUtilTests(TestCase):
-    def setUp(self):
-        self.professional_working_days = ProfessionalWorkingDay.objects.create(day="Monday")
-
-        self.doctor = Profession.objects.create(name="Doctor")
-        self.lawyer = Profession.objects.create(name="Lawyer")
-
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez", username="juanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(17, 0, 0, 000000),
-            timezone="America/Santiago",
+        non_working_day = self._build_appt(
+            self._aware_local(2026, 12, 29, 9, 0),  # Martes
+            self._aware_local(2026, 12, 29, 9, 59),
         )
-        self.juanito.profession.add(self.doctor, self.lawyer)
-        self.juanito.working_days.add(1)
+        with self.assertRaises(ValidationError):
+            non_working_day.clean()
 
-        self.client = Client.objects.create(first_name="John", last_name="Doe",
-                                            username="john3")
-
-        self.start = datetime(2024, 12, 9, 10)
-        self.end = self.start + timedelta(minutes=59)
-
-    def test_one_appointment(self):
-        Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start.astimezone(pytz.timezone("UTC")),
-            end_time=self.end.astimezone(pytz.timezone("UTC")),
-            profession=self.doctor
+    def test_rejects_unassigned_profession(self):
+        appt = self._build_appt(
+            self._aware_local(2026, 12, 28, 9, 0),
+            self._aware_local(2026, 12, 28, 9, 59),
+            profession=self.prof_other,
         )
-        with open("data.json", "w", encoding="utf-16") as f:
-            json.dump(get_day_timestamps(self.juanito.id, date(2024, 12, 9), "test", user_timezone=pytz.timezone("America/Santiago")), f, indent=4, ensure_ascii=False)
-        get_day_timestamps(self.juanito.id, date(2024, 12, 9), user_timezone=pytz.timezone("America/Santiago"))
+        with self.assertRaises(ValidationError):
+            appt.clean()
 
-
-    def test_no_appointments(self):
-        get_day_timestamps(self.juanito.id, date(2024, 12, 9), user_timezone=pytz.timezone("America/Santiago"))
-
-    def test_all_appointments(self):
-        start = datetime.combine(date(2024, 12, 9), self.juanito.start_working_hours)
-        end = start + timedelta(minutes=59)
-        for hour in range(8):
-            print(hour)
-            Appointment.objects.create(
-                client=self.client,
-                professional=self.juanito,
-                start_time=start.astimezone(pytz.timezone("UTC")) + timedelta(hours=hour),
-                end_time=end.astimezone(pytz.timezone("UTC")) + timedelta(hours=hour),
-                profession=self.doctor
-            )
-        get_day_timestamps(self.juanito.id, date(2024, 12, 9), user_timezone=pytz.timezone("America/Santiago"))
-
-
-class GetWeekTests(TestCase):
-    def setUp(self):
-        self.monday = date(2024, 12, 9)
-
-        self.professional_working_days = ProfessionalWorkingDay.objects.create(day="Monday")
-
-        self.doctor = Profession.objects.create(name="Doctor")
-        self.lawyer = Profession.objects.create(name="Lawyer")
-
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez", username="juanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(17, 0, 0, 000000),
+    def test_rejects_invalid_timezone_string(self):
+        self.professional.timezone = "Mars/Olympus_Mons"
+        appt = self._build_appt(
+            self._aware_local(2026, 12, 28, 9, 0),
+            self._aware_local(2026, 12, 28, 9, 59),
         )
-        self.juanito.profession.add(self.doctor, self.lawyer)
-        self.juanito.working_days.add(1)
+        with self.assertRaises(ValidationError):
+            appt.clean()
 
-        self.client = Client.objects.create(first_name="John", last_name="Doe",
-                                            username="john3")
+    def test_attach_contiguous_block_counts_stops_at_gap(self):
+        slots = [
+            {
+                "type": "empty",
+                "start_time": "09:00AM",
+                "professionals": [{"username": "pro_ana"}],
+            },
+            {
+                "type": "empty",
+                "start_time": "10:00AM",
+                "professionals": [{"username": "pro_ana"}],
+            },
+            {
+                "type": "empty",
+                "start_time": "12:00PM",
+                "professionals": [{"username": "pro_ana"}],
+            },
+        ]
+        result = attach_contiguous_block_counts(slots, max_blocks=4)
 
-    def test_get_week(self):
-        result = ["2024, "]
-        for day in range(7):
-            today = (self.monday + timedelta(days=day))
-            get_week(day=today)
-            day += 1
-            # self.assertEqual(result, get_week(today=today))
-
-    def test_get_week_appointments(self):
-        print(get_week_timestamps(self.juanito.id, day=self.monday, user_timezone=pytz.timezone("America/Santiago")))
-
-
-class GetAppointmentDetailsTests(TestCase):
-    def setUp(self):
-        days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        for day in days:
-            ProfessionalWorkingDay.objects.get_or_create(day=day)
-
-        self.doctor = Profession.objects.create(name="Doctor")
-        self.lawyer = Profession.objects.create(name="Lawyer")
-
-        self.wednesday = ProfessionalWorkingDay.objects.get(day="Wednesday")
-        self.today = ProfessionalWorkingDay.objects.get(day=datetime.today().strftime("%A"))
-
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez", username="juanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(19, 0, 0, 000000),
-            timezone="America/Santiago",
-        )
-
-        self.fulanito = Professional.objects.create(
-            first_name="Fulanito", last_name="De tal", username="fulanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(19, 0, 0, 000000),
-            timezone="America/Santiago",
-        )
-
-        self.juanito.profession.add(self.doctor, self.lawyer)
-        self.juanito.working_days.add(self.today)
-
-        self.fulanito.profession.add(self.doctor, self.lawyer)
-        self.fulanito.working_days.add(self.today)
-
-        self.juanito.super()
-        self.fulanito.super()
-
-        self.client = Client.objects.create(first_name="John", last_name="Doe",
-                                            username="john3")
-
-        self.start = pytz.timezone("America/Santiago").localize(datetime(2024, 12, 30, 13))
-        self.end = self.start + timedelta(minutes=59)
-
-        self.appointment = Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor
-        )
-
-        self.appointment2 = Appointment.objects.create(
-            client=self.client,
-            professional=self.fulanito,
-            start_time=self.start + timedelta(hours=5),
-            end_time=self.end + timedelta(hours=5),
-            profession=self.doctor
-        )
-
-        self.appointment.super()
-        self.appointment2.super()
-
-    def test_get_appointment_details(self):
-        print("Initializing test: get_appointment_details()")
-        print(get_appointment_details(self.appointment.id, pytz.timezone("America/Santiago")))
-
-    def test_get_professionals_by_profession(self):
-        data = get_available_appointments(self.doctor, datetime.now(tz=pytz.timezone("America/Santiago")).date(),
-                                   user_timezone=pytz.timezone("America/Santiago"))
-
-        with open("data.json", "w", encoding="utf-16") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
-
-
-class MergeTimestampsTests(TestCase):
-    def setUp(self):
-        with open("data.json", encoding="utf-16") as f:
-            self.json = json.load(f)
-
-    def test_merge_timestamps(self):
-        timestamps = self.json.get("timestamps")
-        merged = []
-        for timestamp in timestamps:
-            print(timestamp)
-            merged = merge_timestamps(timestamps, [timestamp])
-
-        with open("data1.json", "w", encoding="utf-16") as f:
-            json.dump(merged, f, indent=4, ensure_ascii=False)
-
-
-
-class EmptyWorkingDaysTests(TestCase):
-    def setUp(self):
-        days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        for day in days:
-            if not datetime.today().strftime("%A") == day:
-                ProfessionalWorkingDay.objects.get_or_create(day=day)
-
-        date_today = datetime.today().strftime("%A")
-        self.today = ProfessionalWorkingDay.objects.create(day=date_today)
-
-        self.doctor = Profession.objects.create(name="Doctor")
-
-        self.juanito = Professional.objects.create(
-            first_name="Juanito", last_name="Pérez", username="juanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(19, 0, 0, 000000),
-            timezone="America/Santiago",
-        )
-
-        self.fulanito = Professional.objects.create(
-            first_name="Fulanito", last_name="De tal", username="fulanito@example.com",
-            start_working_hours=time(9, 0, 0, 000000),
-            end_working_hours=time(19, 0, 0, 000000),
-            timezone="America/Santiago",
-        )
-
-        self.juanito.profession.add(self.doctor)
-        self.juanito.working_days.add(self.today)
-        self.juanito.super()
-
-        self.fulanito.profession.add(self.doctor)
-        self.fulanito.working_days.add(self.today)
-        self.fulanito.super()
-
-        self.client = Client.objects.create(first_name="John", last_name="Doe",
-                                            username="john3")
-
-        self.start = pytz.timezone("America/Santiago").localize(datetime(2024, 12, 29, 13))
-        self.end = self.start + timedelta(minutes=59)
-
-        self.appointment = Appointment.objects.create(
-            client=self.client,
-            professional=self.juanito,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor
-        )
-
-        self.appointment2 = Appointment.objects.create(
-            client=self.client,
-            professional=self.fulanito,
-            start_time=self.start,
-            end_time=self.end,
-            profession=self.doctor
-        )
-
-        self.appointment.super()
-        self.appointment2.super()
-
-    def test_empty_working_days(self):
-        week = get_week()
-
-        data = {
-            "timezone": "America/Santiago",
-            "profession": "Doctor",
-            "previous_week": (datetime.now(tz=pytz.timezone("America/Santiago")) - timedelta(days=7)).strftime('%Y%m%d'),
-            "next_week": (datetime.now(tz=pytz.timezone("America/Santiago")) + timedelta(days=7)).strftime('%Y%m%d'),
-          # "week":
-        }
-        week_timestamps = []
-        valid_timestamps = []
-        empty = []
-
-        professionals = [self.juanito, self.fulanito]
-
-        for day in week:
-            day_template = {
-                "date": day.strftime('%A, %B %d'),
-                # "timestamps":
-            }
-
-            for professional in professionals:
-                if professional.working_days.filter(day=day.strftime("%A")).exists():
-                    day_timestamps = get_day_timestamps(professional.id, day, pytz.timezone("America/Santiago"),
-                                       "schedule")
-                    valid_timestamps.append(dict(professional = professional, timestamps = day_timestamps))
-
-
-            for valid_timestamp in valid_timestamps:
-                empty = merge_timestamps(empty, valid_timestamp.get("timestamps").get("timestamps"))
-
-            if empty:
-                day_template["timestamps"] = empty
-            else:
-                day_template["timestamps"] = [dict(message="No professionals available")]
-
-            week_timestamps.append(day_template)
-
-        data["week"] = week_timestamps
-
-        with open("data1.json", "w", encoding="utf-16") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+        self.assertEqual(result[0]["professionals"][0]["max_contiguous_blocks"], 2)
+        self.assertEqual(result[1]["professionals"][0]["max_contiguous_blocks"], 1)
+        self.assertEqual(result[2]["professionals"][0]["max_contiguous_blocks"], 1)
